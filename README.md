@@ -1,6 +1,6 @@
-# goblin
-<img width="581" height="192" alt="image" src="https://github.com/user-attachments/assets/2312e915-3618-433c-86a1-364fef45576e" />
-
+<div align="center">
+  <img src="./goblin-logo.svg" width="580" alt="GOBLIN"/>
+</div>
 AI-powered **GitHub Project, Plugin & Skill Finder** (plus an SSRF-safe URL scraper) in Python. Give it a project idea and it searches GitHub, inspects top READMEs/files (`SKILL.md`, plugins, MCP configs, notebooks), and curates **Projects**, **Libraries & Plugins**, **Skills & Agent Tools**, and a **Starter Stack**.
 
 ## Install
