@@ -1,0 +1,637 @@
+// Interactive terminal UI for the goblin GitHub Project/Skill Finder & URL scraper.
+namespace goblin.repl
+
+pub const VALID_PROVIDERS: Vec<str> = ["auto", "nvidia", "gemini", "openai", "ollama", "none"]
+pub const DEFAULT_GOAL: str = "Extract the page title, summary, key headings, and main links."
+
+pub enum LastResult {
+    None,
+    Github { result: goblin.github_finder.DiscoveryResult },
+    Scrape { result: goblin.agent.AgentResult },
+}
+
+pub struct ReplState {
+    provider_override: str,
+    nvidia_model_override: str,
+    language: str,
+    min_stars: u64,
+    goal: str,
+    max_steps: u64,
+    respect_robots: bool,
+    reload_env: bool,
+    color: bool,
+    last_result: LastResult,
+}
+
+pub fn ReplState.default(color: bool = true) -> ReplState {
+    ReplState {
+        provider_override: "",
+        nvidia_model_override: "",
+        language: "",
+        min_stars: 0,
+        goal: DEFAULT_GOAL,
+        max_steps: 5,
+        respect_robots: true,
+        reload_env: false,
+        color: color,
+        last_result: .None,
+    }
+}
+
+fn println_out(text: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out("$text\n") catch { _ => () }
+}
+
+fn current_settings(state: ReplState) -> goblin.config.Settings
+    needs { std.sys.Fs, std.sys.Env }
+    fails { goblin.config.ConfigError }
+{
+    let s = goblin.config.get_settings(state.provider_override, ".env", state.reload_env)?
+    if state.nvidia_model_override.len() > 0 {
+        s.with_nvidia_model(state.nvidia_model_override)
+    } else {
+        s
+    }
+}
+
+fn mask_status(value: str, optional: bool = false) -> str {
+    if value.len() > 0 {
+        "set"
+    } else if optional {
+        "not set (optional)"
+    } else {
+        "not set"
+    }
+}
+
+fn render_status(settings: goblin.config.Settings, state: ReplState)
+    needs { std.sys.Stdio }
+{
+    let mode = if state.provider_override.len() > 0 { state.provider_override } else { "auto" }
+    let lang = if state.language.len() > 0 { state.language } else { "any" }
+    let robots = if state.respect_robots { "on" } else { "off" }
+    let body = std.text.join([
+        "Provider           : ${settings.llm_provider} (mode: $mode)",
+        "Language filter    : $lang",
+        "Min stars          : ${state.min_stars}",
+        "URL scraper goal   : ${state.goal}",
+        "Max steps          : ${state.max_steps}",
+        "Respect robots.txt : $robots",
+        "NVIDIA_API_KEY     : ${mask_status(settings.nvidia_api_key)}",
+        "NVIDIA_MODEL       : ${settings.nvidia_model}",
+        "GITHUB_TOKEN       : ${mask_status(settings.github_token, true)}",
+        "GEMINI_API_KEY     : ${mask_status(settings.gemini_api_key, true)}",
+        "OPENAI_API_KEY     : ${mask_status(settings.openai_api_key, true)}",
+        "FIRECRAWL_API_KEY  : ${mask_status(settings.firecrawl_api_key, true)}",
+    ], "\n")
+    println_out(goblin.art.render_box("Agent Configuration", body, goblin.art.ANSI_CYAN, state.color))
+}
+
+fn render_help(color: bool) needs { std.sys.Stdio } {
+    let body = std.text.join([
+        "<project idea>       Search GitHub for relevant projects, plugins & skills",
+        "/find <idea>         Explicitly run the GitHub project/plugin/skill finder",
+        "/prompt [focus]      Turn last/saved repos into a ready-to-paste project prompt",
+        "/lang <name|any>     Filter GitHub results by language (e.g. /lang python)",
+        "/stars <n>           Set minimum GitHub stars filter (default: 0)",
+        "<url> [goal]         Direct URL scraper (fallback mode)",
+        "/scrape <url> [goal] Same as pasting an http(s):// URL",
+        "/goal <text>         Set the default URL scraper goal",
+        "/provider <name>     Switch provider: auto, nvidia, gemini, openai, ollama, none",
+        "/models              List available NVIDIA NIM models",
+        "/model <id>          Switch NVIDIA model for this session",
+        "/steps <n>           Set max URL-agent steps (1-20)",
+        "/robots <on|off>     Toggle robots.txt enforcement",
+        "/save [path]         Save last result (.json, .txt, or .md; default: output.json)",
+        "/last                Show the last result again",
+        "/status              Show current settings and API key status",
+        "/reload              Reload .env from disk",
+        "/clear               Clear the terminal screen",
+        "/help                Show this help table",
+        "/exit                Quit the terminal",
+    ], "\n")
+    println_out(goblin.art.render_box("Commands", body, goblin.art.ANSI_MAGENTA_BOLD, color))
+}
+
+fn render_repo_section(title: str, items: Vec<goblin.github_finder.CuratedItem>, color: bool)
+    needs { std.sys.Stdio }
+{
+    if items.len() == 0 {
+        return
+    }
+    println_out("")
+    println_out(goblin.art.colorize("── $title ──", goblin.art.ANSI_CYAN_BOLD, color))
+    for item in items {
+        let tag = if item.best_for.len() > 0 { item.best_for } else { item.item_type }
+        let tag_str = if tag.len() > 0 { " [$tag]" } else { "" }
+        let header = "${goblin.art.colorize(item.name, goblin.art.ANSI_DARK_GREEN, color)}  "
+            + "${goblin.art.colorize("★ ${item.stars}", goblin.art.ANSI_YELLOW, color)}  "
+            + "${item.language}${tag_str}"
+        println_out("  $header")
+        println_out("    ${goblin.art.colorize(item.url, goblin.art.ANSI_DIM, color)}")
+        if item.why_relevant.len() > 0 {
+            println_out("    ${item.why_relevant}")
+        }
+        if item.artifacts.len() > 0 {
+            let max_art = if item.artifacts.len() < 6 { item.artifacts.len() } else { 6 }
+            let files = std.text.join(item.artifacts.slice(0, max_art), ", ")
+            println_out("    ${goblin.art.colorize("Files: $files", goblin.art.ANSI_DIM, color)}")
+        }
+    }
+}
+
+fn render_github_report(result: goblin.github_finder.DiscoveryResult, color: bool)
+    needs { std.sys.Stdio }
+{
+    let lines: Vec<str> = ["GitHub Findings (${result.mode})"]
+    if result.summary.len() > 0 {
+        lines.push(result.summary)
+    }
+    if result.queries_used.len() > 0 {
+        lines.push("Queries: ${std.text.join(result.queries_used, ", ")}")
+    }
+    println_out(goblin.art.render_box(result.idea, std.text.join(lines, "\n"), goblin.art.ANSI_DARK_GREEN, color))
+    render_repo_section("Projects", result.projects, color)
+    render_repo_section("Libraries & Plugins", result.libraries_plugins, color)
+    render_repo_section("Skills & Agent Tools", result.skills_agent_tools, color)
+
+    if result.skills_to_learn.len() > 0 || result.recommended_starter_stack.len() > 0 {
+        let extra: Vec<str> = []
+        if result.skills_to_learn.len() > 0 {
+            extra.push("Skills to learn: ${std.text.join(result.skills_to_learn, ", ")}")
+        }
+        if result.recommended_starter_stack.len() > 0 {
+            extra.push("Starter stack: ${std.text.join(result.recommended_starter_stack, ", ")}")
+        }
+        println_out("")
+        println_out(goblin.art.render_box("", std.text.join(extra, "\n"), goblin.art.ANSI_CYAN, color))
+    }
+}
+
+fn render_result(last: LastResult, color: bool) needs { std.sys.Stdio } {
+    match last {
+        .None => println_out("No results yet. Type a project idea or /scrape <url> first."),
+        .Github { result } => render_github_report(result, color),
+        .Scrape { result } => {
+            let header = "Done (${result.mode}) — steps: ${result.steps_used}"
+            let body = if result.summary.len() > 0 { "$header\n${result.summary}" } else { header }
+            println_out(goblin.art.render_box("Scraper Result", body, goblin.art.ANSI_DARK_GREEN, color))
+            let payload = std.Json.stringify_pretty(result)
+            let preview = if payload.len() <= 6000 {
+                payload
+            } else {
+                "${payload.slice(0, 6000)}\n... [truncated — use /save to inspect full JSON]"
+            }
+            println_out(preview)
+        },
+    }
+}
+
+pub fn parse_url_and_goal(raw_args: str, default_goal: str) -> (str, str)
+    fails { goblin.agent.AgentError }
+{
+    let stripped = raw_args.trim()
+    if stripped.len() == 0 {
+        fail goblin.agent.AgentError { message: "Please provide a URL (e.g. https://example.com)." }
+    }
+    let sp = stripped.find(" ")
+    match sp {
+        None => (stripped, default_goal),
+        Some(idx) => {
+            let url = stripped.slice(0, idx).trim()
+            let goal = stripped.slice(idx + 1, stripped.len()).trim()
+            (url, if goal.len() > 0 { goal } else { default_goal })
+        },
+    }
+}
+
+pub fn split_command(line: str) -> (str, str) {
+    let text = line.trim()
+    if text.starts_with("http://") || text.starts_with("https://") {
+        ("/scrape", text)
+    } else if text.starts_with("/") {
+        match text.find(" ") {
+            None => (text.to_lowercase(), ""),
+            Some(idx) => (text.slice(0, idx).to_lowercase(), text.slice(idx + 1, text.len()).trim()),
+        }
+    } else {
+        ("/find", text)
+    }
+}
+
+fn is_valid_save_extension(path: str) -> bool {
+    let lower = path.to_lowercase()
+    lower.ends_with(".json") || lower.ends_with(".txt") || lower.ends_with(".md")
+}
+
+fn strip_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 {
+        let first = t.slice(0, 1)
+        let last = t.slice(t.len() - 1, t.len())
+        if first == last && (first == "\"" || first == "'") {
+            return t.slice(1, t.len() - 1)
+        }
+    }
+    t
+}
+
+fn is_valid_provider(choice: str) -> bool {
+    for p in VALID_PROVIDERS {
+        if choice == p {
+            return true
+        }
+    }
+    false
+}
+
+// Process one terminal input line. Returns false to exit the loop.
+pub fn handle_command(line: str, state: ReplState) -> (bool, ReplState)
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, http.Client, http.DnsLookup }
+{
+    let text = line.trim()
+    if text.len() == 0 {
+        return (true, state)
+    }
+
+    let (cmd, rest) = split_command(text)
+
+    if cmd == "/exit" || cmd == "/quit" {
+        return (false, state)
+    }
+    if cmd == "/help" {
+        render_help(state.color)
+        return (true, state)
+    }
+    if cmd == "/clear" {
+        let _ = std.sys.Stdio.write_out("\x1b[2J\x1b[H") catch { _ => () }
+        return (true, state)
+    }
+    if cmd == "/status" {
+        let settings = current_settings(state) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        render_status(settings, state)
+        return (true, state)
+    }
+    if cmd == "/lang" {
+        if rest.len() == 0 {
+            let cur = if state.language.len() > 0 { state.language } else { "any" }
+            println_out("Current language filter: $cur")
+            return (true, state)
+        }
+        let lower = rest.to_lowercase()
+        if lower == "any" || lower == "all" || lower == "none" {
+            println_out("Language filter cleared (searching all languages).")
+            return (true, ReplState { ..state, language: "" })
+        }
+        println_out("Language filter set to: $rest")
+        return (true, ReplState { ..state, language: rest })
+    }
+    if cmd == "/stars" {
+        let n = rest.parse_u64()
+        match n {
+            Some(v) => {
+                println_out("Minimum stars set to: $v")
+                return (true, ReplState { ..state, min_stars: v })
+            },
+            None => {
+                println_out(goblin.art.colorize("Please enter a non-negative integer (e.g. /stars 10).", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            },
+        }
+    }
+    if cmd == "/models" {
+        let settings = current_settings(state) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let models = goblin.llm.list_nvidia_models(settings, 60) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        if models.len() == 0 {
+            println_out("No models returned.")
+        } else {
+            println_out(goblin.art.render_box("NVIDIA NIM Models", std.text.join(models, "\n"), goblin.art.ANSI_CYAN, state.color))
+            println_out("Use /model <id> to switch for this session.")
+        }
+        return (true, state)
+    }
+    if cmd == "/model" {
+        if rest.len() == 0 {
+            let settings = current_settings(state) catch {
+                e => {
+                    println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                    return (true, state)
+                }
+            }
+            println_out("Current NVIDIA model: ${settings.nvidia_model}")
+            return (true, state)
+        }
+        println_out("NVIDIA model set to: $rest")
+        return (true, ReplState { ..state, nvidia_model_override: rest })
+    }
+    if cmd == "/reload" {
+        let next = ReplState { ..state, reload_env: true }
+        let settings = current_settings(next) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        println_out("Reloaded .env. Active provider: ${settings.llm_provider}")
+        return (true, next)
+    }
+    if cmd == "/goal" {
+        if rest.len() == 0 {
+            println_out("Current URL scraper goal: ${state.goal}")
+            return (true, state)
+        }
+        println_out("Default URL scraper goal updated: $rest")
+        return (true, ReplState { ..state, goal: rest })
+    }
+    if cmd == "/provider" {
+        let choice = rest.to_lowercase()
+        if !is_valid_provider(choice) {
+            println_out("Invalid provider. Choose one of: ${std.text.join(VALID_PROVIDERS, ", ")}")
+            return (true, state)
+        }
+        let next_override = if choice == "auto" { "" } else { choice }
+        let next = ReplState { ..state, provider_override: next_override }
+        let settings = current_settings(next) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        println_out("Provider set to: ${settings.llm_provider} (mode: $choice)")
+        return (true, next)
+    }
+    if cmd == "/steps" {
+        let n = rest.parse_u64()
+        match n {
+            Some(v) => {
+                if v < 1 || v > goblin.agent.MAX_ALLOWED_STEPS {
+                    println_out("Please enter a number between 1 and ${goblin.agent.MAX_ALLOWED_STEPS}.")
+                    return (true, state)
+                }
+                println_out("Max steps set to: $v")
+                return (true, ReplState { ..state, max_steps: v })
+            },
+            None => {
+                println_out("Please enter a number between 1 and ${goblin.agent.MAX_ALLOWED_STEPS}.")
+                return (true, state)
+            },
+        }
+    }
+    if cmd == "/robots" {
+        let choice = rest.to_lowercase()
+        if choice != "on" && choice != "off" {
+            println_out("Usage: /robots on  or  /robots off")
+            return (true, state)
+        }
+        println_out("robots.txt enforcement: $choice")
+        return (true, ReplState { ..state, respect_robots: choice == "on" })
+    }
+    if cmd == "/last" {
+        render_result(state.last_result, state.color)
+        return (true, state)
+    }
+    if cmd == "/save" {
+        if state.last_result is .None {
+            println_out("Nothing to save yet.")
+            return (true, state)
+        }
+        let raw_target = if rest.len() > 0 { strip_quotes(rest) } else { "output.json" }
+        if goblin.github_finder.is_protected_path(raw_target) {
+            println_out(goblin.art.colorize("Refusing to overwrite protected file (.env / .git).", goblin.art.ANSI_RED, state.color))
+            return (true, state)
+        }
+        if !is_valid_save_extension(raw_target) {
+            println_out(goblin.art.colorize("Only .json, .txt, or .md output paths are allowed for /save.", goblin.art.ANSI_RED, state.color))
+            return (true, state)
+        }
+        let content = match state.last_result {
+            .Github { result } => {
+                if raw_target.to_lowercase().ends_with(".md") {
+                    goblin.github_finder.format_report_markdown(result)
+                } else {
+                    std.Json.stringify_pretty(result)
+                }
+            },
+            .Scrape { result } => std.Json.stringify_pretty(result),
+            .None => "",
+        }
+        std.sys.Fs.write_string(raw_target, content) catch {
+            e => {
+                println_out(goblin.art.colorize("Failed to save '$raw_target': $e", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        println_out("Saved result to $raw_target")
+        return (true, state)
+    }
+    if cmd == "/prompt" {
+        let custom_focus = rest
+        let source_path = ""
+        if rest.starts_with("--from ") {
+            let after = rest.slice(7, rest.len()).trim()
+            match after.find(" ") {
+                None => {
+                    source_path = strip_quotes(after)
+                    custom_focus = ""
+                },
+                Some(idx) => {
+                    source_path = strip_quotes(after.slice(0, idx))
+                    custom_focus = after.slice(idx + 1, after.len()).trim()
+                },
+            }
+            if source_path.len() == 0 {
+                println_out("Usage: /prompt --from output.json [your custom twist]")
+                return (true, state)
+            }
+        }
+
+        let source_opt: Option<goblin.github_finder.DiscoveryResult> = if source_path.len() > 0 {
+            let raw = std.sys.Fs.read_to_string(source_path) catch {
+                e => {
+                    println_out(goblin.art.colorize("Could not load '$source_path': $e", goblin.art.ANSI_RED, state.color))
+                    return (true, state)
+                }
+            }
+            let parsed = std.Json.decode<goblin.github_finder.DiscoveryResult>(raw) catch {
+                e => {
+                    println_out(goblin.art.colorize("Invalid JSON in '$source_path': $e", goblin.art.ANSI_RED, state.color))
+                    return (true, state)
+                }
+            }
+            Some(parsed)
+        } else {
+            match state.last_result {
+                .Github { result } => Some(result),
+                _ => {
+                    let raw = try { std.sys.Fs.read_to_string("output.json")? } catch { _ => "" }
+                    if raw.len() > 0 {
+                        let parsed = try { std.Json.decode<goblin.github_finder.DiscoveryResult>(raw)? } catch {
+                            _ => return (true, state)
+                        }
+                        if parsed.mode.starts_with("github:") {
+                            println_out("Loaded saved repos from output.json")
+                            Some(parsed)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                },
+            }
+        }
+
+        let source = source_opt ?? {
+            println_out("No GitHub results found yet. Search an idea first or run /prompt --from output.json.")
+            return (true, state)
+        }
+        let settings = current_settings(state) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let prompt_md = goblin.github_finder.build_project_prompt(source, settings, custom_focus) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let label = if custom_focus.len() > 0 { custom_focus } else { source.idea }
+        let saved = goblin.github_finder.save_prompt_file(prompt_md, label) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        println_out(goblin.art.render_box("Generated Project Prompt", prompt_md.trim(), goblin.art.ANSI_BRIGHT_GREEN, state.color))
+        println_out("Saved prompt to $saved")
+        return (true, state)
+    }
+    if cmd == "/find" {
+        if rest.len() == 0 {
+            println_out("Please describe a project idea (e.g. /find isolation forest).")
+            return (true, state)
+        }
+        let settings = current_settings(state) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let result = goblin.github_finder.find_github_resources(
+            rest,
+            settings,
+            state.language,
+            state.min_stars,
+            6,
+            6,
+            { msg => println_out("  $msg") },
+        )
+        let next = ReplState { ..state, last_result: .Github { result: result } }
+        render_result(next.last_result, state.color)
+        return (true, next)
+    }
+    if cmd == "/scrape" {
+        let (url, goal) = parse_url_and_goal(rest, state.goal) catch {
+            e => {
+                println_out(goblin.art.colorize(e.message, goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let settings = current_settings(state) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let result = goblin.agent.run_agent(
+            url,
+            goal,
+            settings,
+            state.max_steps,
+            state.respect_robots,
+            false,
+            false,
+            { step, total, action, reason =>
+                let suffix = if reason.len() > 0 { " ($reason)" } else { "" }
+                println_out("  step $step/$total -> $action$suffix")
+            },
+        ) catch {
+            e => {
+                println_out(goblin.art.colorize("Error: ${e.message}", goblin.art.ANSI_RED, state.color))
+                return (true, state)
+            }
+        }
+        let next = ReplState { ..state, last_result: .Scrape { result: result } }
+        render_result(next.last_result, state.color)
+        return (true, next)
+    }
+
+    println_out("Unknown command: $cmd — type /help for commands.")
+    (true, state)
+}
+
+pub fn run_repl()
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, http.Client, http.DnsLookup }
+{
+    let state = ReplState.default(true)
+    let settings = current_settings(state) catch {
+        e => {
+            println_out("Config error: ${e.message}")
+            return
+        }
+    }
+
+    println_out("")
+    println_out(goblin.art.render_goblin_banner(state.color))
+    let banner_info = "GitHub Project, Plugin & Skill Finder\nActive provider: ${settings.llm_provider}\nAuthor: Madhu Satyakumar"
+    println_out(goblin.art.render_box("", banner_info, goblin.art.ANSI_DIM_GREEN, state.color))
+    if settings.llm_provider == "none" {
+        println_out("Tip: No LLM API key detected in .env. Search still works; add NVIDIA_API_KEY for smart ranking & summaries.\n")
+    }
+
+    let reader = std.io.StdinLineReader.new()
+    loop {
+        let cur = current_settings(state) catch { _ => settings }
+        let prompt = "${goblin.art.colorize("goblin", goblin.art.ANSI_DARK_GREEN, state.color)}(${cur.llm_provider})> "
+        let _ = std.sys.Stdio.write_out(prompt) catch { _ => () }
+
+        let line = reader.read_line() catch {
+            _ => {
+                println_out("\nBye!")
+                break
+            }
+        }
+        let (keep_going, next_state) = handle_command(line, state)
+        state = next_state
+        if !keep_going {
+            println_out("Bye!")
+            break
+        }
+    }
+}
+
+test "split_command routes ideas, URLs, and slash commands" {
+    let (c1, r1) = split_command("isolation forest")
+    assert c1 == "/find" && r1 == "isolation forest"
+    let (c2, r2) = split_command("https://example.com Extract title")
+    assert c2 == "/scrape" && r2 == "https://example.com Extract title"
+    let (c3, r3) = split_command("/LANG python")
+    assert c3 == "/lang" && r3 == "python"
+}

@@ -1,0 +1,130 @@
+// Entry point for goblin (Blood port).
+// With no arguments, launches the interactive terminal UI.
+// With --idea or --url, runs in CLI mode (same flags as Python agent.py).
+namespace goblin
+
+fn print_cli_usage() needs { std.sys.Stdio } {
+    let usage = std.text.join([
+        "goblin — GitHub Project, Plugin & Skill Finder + SSRF-safe URL Scraper",
+        "",
+        "Usage:",
+        "  goblin                                  Launch interactive REPL",
+        "  goblin --idea <text> [options]          Search GitHub for projects, libs & skills",
+        "  goblin --url <http(s)://...> [options]  Run multi-step URL scraping agent",
+        "",
+        "Options:",
+        "  --goal <text>        Extraction goal for --url",
+        "  --lang <name>        GitHub language filter for --idea (e.g. python)",
+        "  --min-stars <n>      Minimum GitHub stars filter for --idea",
+        "  --provider <name>    auto | nvidia | gemini | openai | ollama | none",
+        "  --max-steps <1-20>   Maximum URL-agent steps (default: 5)",
+        "  --output <path>      Save output to .json or .md file",
+        "  --ignore-robots      Skip robots.txt check (authorized local tests only)",
+        "  --same-domain        Restrict URL fetches to the starting hostname",
+        "  --allow-private      Allow localhost/private IPs (disabled by default)",
+        "  -h, --help           Show this help message",
+    ], "\n")
+    let _ = std.sys.Stdio.write_out("$usage\n") catch { _ => () }
+}
+
+fn run_with_args(args: Vec<str>)
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, http.Client, http.DnsLookup }
+{
+    if args.len() == 0 {
+        goblin.repl.run_repl()
+        return
+    }
+
+    let opts = goblin.agent.parse_cli_args(args) catch {
+        e => {
+            let _ = std.sys.Stdio.eprintln("Error: ${e.message}") catch { _ => () }
+            return
+        }
+    }
+    if opts.show_help {
+        print_cli_usage()
+        return
+    }
+    if opts.idea.len() == 0 && opts.url.len() == 0 {
+        print_cli_usage()
+        return
+    }
+
+    let settings = goblin.config.get_settings(opts.provider) catch {
+        e => {
+            let _ = std.sys.Stdio.eprintln("Config error: ${e.message}") catch { _ => () }
+            return
+        }
+    }
+
+    let formatted = if opts.idea.len() > 0 {
+        let result = goblin.github_finder.find_github_resources(
+            opts.idea,
+            settings,
+            opts.lang,
+            opts.min_stars,
+            6,
+            6,
+            { msg =>
+                let _ = std.sys.Stdio.write_out("$msg\n") catch { _ => () }
+            },
+        )
+        if opts.output_path.to_lowercase().ends_with(".md") {
+            goblin.github_finder.format_report_markdown(result)
+        } else {
+            std.Json.stringify_pretty(result)
+        }
+    } else {
+        let result = goblin.agent.run_agent(
+            opts.url,
+            opts.goal,
+            settings,
+            opts.max_steps,
+            !opts.ignore_robots,
+            opts.allow_private,
+            opts.same_domain,
+            { step, total, action, reason =>
+                let suffix = if reason.len() > 0 { " ($reason)" } else { "" }
+                let _ = std.sys.Stdio.write_out("[step $step/$total] action=$action$suffix\n") catch { _ => () }
+            },
+        ) catch {
+            e => {
+                let _ = std.sys.Stdio.eprintln("Error: ${e.message}") catch { _ => () }
+                return
+            }
+        }
+        std.Json.stringify_pretty(result)
+    }
+
+    if opts.output_path.len() > 0 {
+        if goblin.github_finder.is_protected_path(opts.output_path) {
+            let _ = std.sys.Stdio.eprintln("Refusing to overwrite protected path (.env / .git).") catch { _ => () }
+            return
+        }
+        std.sys.Fs.write_string(opts.output_path, formatted) catch {
+            e => {
+                let _ = std.sys.Stdio.eprintln("Failed to write '${opts.output_path}': $e") catch { _ => () }
+                return
+            }
+        }
+        let _ = std.sys.Stdio.write_out("Saved result to ${opts.output_path}\n") catch { _ => () }
+    } else {
+        let _ = std.sys.Stdio.write_out("$formatted\n") catch { _ => () }
+    }
+}
+
+pub fn main() {
+    // Allow plain HTTP only for local endpoints (e.g. Ollama on 127.0.0.1);
+    // config.validate_api_base_url enforces https:// for all non-loopback LLM APIs,
+    // and scraper.validate_url blocks private IPs by default unless --allow-private is passed.
+    let fetch_cfg = http.ClientFetchConfig {
+        allow_http: true,
+        allow_private_ips: false,
+    }
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(fetch_cfg) } {
+        let args = std.sys.Args.get_all()
+        // Drop executable name (argv[0]) if present.
+        let cli_args = if args.len() > 1 { args.slice(1, args.len()) } else { [] }
+        run_with_args(cli_args)
+    }
+}

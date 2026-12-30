@@ -1,0 +1,76 @@
+// ANSI Shadow GOBLIN terminal banner (LazyVim style, dark green).
+namespace goblin.art
+
+pub const DARK_GREEN_HEX: str = "#228b22"
+pub const ANSI_DARK_GREEN: str = "\x1b[1;38;2;34;139;34m"
+pub const ANSI_BRIGHT_GREEN: str = "\x1b[1;38;2;114;230;53m"
+pub const ANSI_DIM_GREEN: str = "\x1b[38;2;27;94;32m"
+pub const ANSI_CYAN: str = "\x1b[36m"
+pub const ANSI_CYAN_BOLD: str = "\x1b[1;36m"
+pub const ANSI_YELLOW: str = "\x1b[33m"
+pub const ANSI_RED: str = "\x1b[31m"
+pub const ANSI_MAGENTA_BOLD: str = "\x1b[1;35m"
+pub const ANSI_BOLD: str = "\x1b[1m"
+pub const ANSI_DIM: str = "\x1b[2m"
+pub const ANSI_RESET: str = "\x1b[0m"
+
+pub const GOBLIN_BANNER: str =
+    " ██████╗  ██████╗ ██████╗ ██╗     ██╗███╗   ██╗\n"
+    + "██╔════╝ ██╔═══██╗██╔══██╗██║     ██║████╗  ██║\n"
+    + "██║  ███╗██║   ██║██████╔╝██║     ██║██╔██╗ ██║\n"
+    + "██║   ██║██║   ██║██╔══██╗██║     ██║██║╚██╗██║\n"
+    + "╚██████╔╝╚██████╔╝██████╔╝███████╗██║██║ ╚████║\n"
+    + " ╚═════╝  ╚═════╝ ╚═════╝ ╚══════╝╚═╝╚═╝  ╚═══╝"
+
+pub fn render_goblin_banner(color: bool) -> str {
+    if color {
+        "${ANSI_DARK_GREEN}${GOBLIN_BANNER}${ANSI_RESET}"
+    } else {
+        GOBLIN_BANNER
+    }
+}
+
+pub fn colorize(text: str, ansi: str, color: bool) -> str {
+    if color {
+        "${ansi}${text}${ANSI_RESET}"
+    } else {
+        text
+    }
+}
+
+pub fn render_box(title: str, body: str, border_ansi: str, color: bool) -> str {
+    let lines = body.split("\n")
+    let max_len = title.len()
+    for line in lines {
+        if line.len() > max_len {
+            max_len = line.len()
+        }
+    }
+    let width = if max_len < 32 { 32 } else { max_len }
+    let border_line = "─".repeat(width + 2)
+    let top = if title.len() > 0 {
+        let pad = "─".repeat(if width > title.len() + 1 { width - title.len() - 1 } else { 0 })
+        "┌─ ${title} ${pad}┐"
+    } else {
+        "┌${border_line}┐"
+    }
+    let out: Vec<str> = [colorize(top, border_ansi, color)]
+    for line in lines {
+        let pad_count = if width > line.len() { width - line.len() } else { 0 }
+        let pad = " ".repeat(pad_count)
+        let left = colorize("│", border_ansi, color)
+        let right = colorize("│", border_ansi, color)
+        out.push("${left} ${line}${pad} ${right}")
+    }
+    out.push(colorize("└${border_line}┘", border_ansi, color))
+    std.text.join(out, "\n")
+}
+
+test "banner contains block glyph and respects color flag" {
+    let plain = render_goblin_banner(false)
+    let colored = render_goblin_banner(true)
+    assert plain.contains("██")
+    assert !plain.contains("\x1b[")
+    assert colored.contains(ANSI_DARK_GREEN)
+    assert colored.contains(ANSI_RESET)
+}

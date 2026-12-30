@@ -1,0 +1,27 @@
+// Package manifest for the Blood port of goblin.
+// Note: Blood is pre-alpha; verify exact manifest syntax with `blood new` / `blood guide`
+// on your installed toolchain before running `blood check` or `blood test`.
+package goblin {
+    name: "goblin"
+    version: "0.1.0"
+    edition: "2026"
+    description: "AI-powered GitHub Project, Plugin & Skill Finder and SSRF-safe URL scraper"
+    authors: ["Madhu Satyakumar"]
+    entry: "src/main.blood"
+
+    // Standard ecosystem packages used by this project.
+    // Check exact versions/paths in your local Blood SDK via `blood show`.
+    deps: {
+        http: "workspace"
+    }
+
+    // Declared host capabilities (Blood typed-effect model).
+    caps: [
+        "std.sys.Stdio",
+        "std.sys.Fs",
+        "std.sys.Env",
+        "std.sys.Args",
+        "http.DnsLookup",
+        "http.ClientFetch",
+    ]
+}

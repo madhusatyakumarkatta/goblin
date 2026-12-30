@@ -1,0 +1,322 @@
+// Configuration and lightweight .env loader (no external dependency required).
+namespace goblin.config
+
+@derive(Show, Eq)
+pub struct ConfigError {
+    message: str,
+}
+
+pub struct Settings {
+    llm_provider: str,
+    nvidia_api_key: str,
+    nvidia_base_url: str,
+    nvidia_model: str,
+    gemini_api_key: str,
+    gemini_model: str,
+    openai_api_key: str,
+    openai_model: str,
+    ollama_host: str,
+    ollama_model: str,
+    firecrawl_api_key: str,
+    github_token: str,
+    user_agent: str,
+    request_timeout: f64,
+    max_chars: u64,
+}
+
+pub struct ParsedUrl {
+    scheme: str,
+    userinfo: str,
+    host: str,
+    port: u64,
+    has_explicit_port: bool,
+    path_and_query: str,
+    netloc: str,
+}
+
+pub struct EnvMap {
+    entries: Map<str, str>,
+}
+
+pub fn EnvMap.empty() -> EnvMap {
+    EnvMap { entries: Map.empty() }
+}
+
+pub fn EnvMap.get(self: EnvMap, key: str, default: str) -> str {
+    self.entries.get(key) ?? default
+}
+
+pub fn EnvMap.set(self: EnvMap, key: str, value: str, override_existing: bool) {
+    if override_existing || !self.entries.contains(key) {
+        self.entries.insert(key, value)
+    }
+}
+
+// Parse .env file text into key/value pairs without mutating global state.
+pub fn parse_dotenv_text(raw: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.empty()
+    for raw_line in raw.split("\n") {
+        let line = raw_line.trim()
+        if line.len() == 0 || line.starts_with("#") || !line.contains("=") {
+            continue
+        }
+        let eq = line.find("=") ?? continue
+        let key = line.slice(0, eq).trim()
+        let value = line.slice(eq + 1, line.len()).trim()
+        if value.len() >= 2 {
+            let first = value.slice(0, 1)
+            let last = value.slice(value.len() - 1, value.len())
+            if first == last && (first == "\"" || first == "'") {
+                value = value.slice(1, value.len() - 1)
+            }
+        }
+        if key.len() > 0 {
+            out.insert(key, value)
+        }
+    }
+    out
+}
+
+// Load key=value pairs from .env into an explicit EnvMap layered over host Env.
+pub fn load_dotenv(env_path: str, override_existing: bool) -> Map<str, str>
+    needs { std.sys.Fs }
+{
+    let result: Map<str, str> = Map.empty()
+    let raw = try { std.sys.Fs.read_to_string(env_path)? } catch {
+        _ => ""
+    }
+    if raw.len() == 0 {
+        return result
+    }
+    let parsed = parse_dotenv_text(raw)
+    for (key, value) in parsed.iter() {
+        if override_existing || !result.contains(key) {
+            result.insert(key, value)
+        }
+    }
+    result
+}
+
+pub fn parse_url(raw: str) -> ParsedUrl fails { ConfigError } {
+    let cleaned = raw.trim()
+    let scheme_idx = cleaned.find("://") ?? fail ConfigError {
+        message: "URL is missing scheme (expected http:// or https://): $raw"
+    }
+    let scheme = cleaned.slice(0, scheme_idx).to_lowercase()
+    let rest = cleaned.slice(scheme_idx + 3, cleaned.len())
+
+    let slash_idx = rest.find("/") ?? rest.len()
+    let q_idx = rest.find("?") ?? rest.len()
+    let h_idx = rest.find("#") ?? rest.len()
+    let auth_end = slash_idx
+    if q_idx < auth_end { auth_end = q_idx }
+    if h_idx < auth_end { auth_end = h_idx }
+
+    let netloc = rest.slice(0, auth_end)
+    let path_and_query = if auth_end < rest.len() {
+        rest.slice(auth_end, rest.len())
+    } else {
+        "/"
+    }
+
+    let userinfo = ""
+    let hostport = netloc
+    let at_idx = netloc.rfind("@")
+    if at_idx is Some(idx) {
+        userinfo = netloc.slice(0, idx)
+        hostport = netloc.slice(idx + 1, netloc.len())
+    }
+
+    let host = ""
+    let port: u64 = if scheme == "https" { 443 } else { 80 }
+    let has_explicit_port = false
+
+    if hostport.starts_with("[") {
+        let close = hostport.find("]") ?? fail ConfigError {
+            message: "Unclosed IPv6 bracket in URL: $raw"
+        }
+        host = hostport.slice(1, close).to_lowercase()
+        let after = hostport.slice(close + 1, hostport.len())
+        if after.starts_with(":") {
+            let p_str = after.slice(1, after.len())
+            port = p_str.parse_u64() ?? fail ConfigError {
+                message: "Invalid port '$p_str' in URL: $raw"
+            }
+            has_explicit_port = true
+        }
+    } else {
+        let colon = hostport.rfind(":")
+        if colon is Some(idx) {
+            host = hostport.slice(0, idx).to_lowercase()
+            let p_str = hostport.slice(idx + 1, hostport.len())
+            port = p_str.parse_u64() ?? fail ConfigError {
+                message: "Invalid port '$p_str' in URL: $raw"
+            }
+            has_explicit_port = true
+        } else {
+            host = hostport.to_lowercase()
+        }
+    }
+
+    ParsedUrl {
+        scheme: scheme,
+        userinfo: userinfo,
+        host: host,
+        port: port,
+        has_explicit_port: has_explicit_port,
+        path_and_query: path_and_query,
+        netloc: netloc,
+    }
+}
+
+pub fn validate_api_base_url(url: str, name: str) -> str fails { ConfigError } {
+    let cleaned = url.trim()
+    let parsed = parse_url(cleaned)?
+    let is_loopback = parsed.host == "127.0.0.1" || parsed.host == "localhost" || parsed.host == "::1"
+    if parsed.scheme == "https" && parsed.host.len() > 0 {
+        cleaned
+    } else if parsed.scheme == "http" && is_loopback {
+        cleaned
+    } else {
+        fail ConfigError {
+            message: "$name must use https:// (or http:// on localhost), got: $cleaned"
+        }
+    }
+}
+
+pub fn bounded_float(raw: str, default: f64, min_val: f64, max_val: f64) -> f64 {
+    let val = raw.trim().parse_f64() ?? default
+    if val < min_val {
+        min_val
+    } else if val > max_val {
+        max_val
+    } else {
+        val
+    }
+}
+
+pub fn bounded_int(raw: str, default: u64, min_val: u64, max_val: u64) -> u64 {
+    let val = raw.trim().parse_u64() ?? default
+    if val < min_val {
+        min_val
+    } else if val > max_val {
+        max_val
+    } else {
+        val
+    }
+}
+
+fn env_or(dotenv: Map<str, str>, key: str, default: str) -> str
+    needs { std.sys.Env }
+{
+    let host_val = std.sys.Env.get(key)
+    match host_val {
+        Some(v) => v,
+        None => dotenv.get(key) ?? default,
+    }
+}
+
+pub fn get_settings(provider_override: str, env_path: str = ".env", reload_env: bool = false) -> Settings
+    needs { std.sys.Fs, std.sys.Env }
+    fails { ConfigError }
+{
+    let dotenv = load_dotenv(env_path, reload_env)
+
+    let nvidia_key = env_or(dotenv, "NVIDIA_API_KEY", "").trim()
+    let gemini_key = env_or(dotenv, "GEMINI_API_KEY", "").trim()
+    let openai_key = env_or(dotenv, "OPENAI_API_KEY", "").trim()
+    let ollama_host = validate_api_base_url(
+        env_or(dotenv, "OLLAMA_HOST", "http://127.0.0.1:11434"),
+        "OLLAMA_HOST",
+    )?
+    let ollama_model = env_or(dotenv, "OLLAMA_MODEL", "llama3.2").trim()
+    let firecrawl_key = env_or(dotenv, "FIRECRAWL_API_KEY", "").trim()
+    let github_token = env_or(dotenv, "GITHUB_TOKEN", "").trim()
+    let nvidia_base_url = validate_api_base_url(
+        env_or(dotenv, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+        "NVIDIA_BASE_URL",
+    )?
+
+    let raw_provider = if provider_override.trim().len() > 0 {
+        provider_override.trim().to_lowercase()
+    } else {
+        env_or(dotenv, "LLM_PROVIDER", "auto").trim().to_lowercase()
+    }
+
+    let provider = if raw_provider == "auto" {
+        if nvidia_key.len() > 0 {
+            "nvidia"
+        } else if gemini_key.len() > 0 {
+            "gemini"
+        } else if openai_key.len() > 0 {
+            "openai"
+        } else {
+            "none"
+        }
+    } else {
+        raw_provider
+    }
+
+    Settings {
+        llm_provider: provider,
+        nvidia_api_key: nvidia_key,
+        nvidia_base_url: nvidia_base_url,
+        nvidia_model: env_or(dotenv, "NVIDIA_MODEL", "qwen/qwen4-35b-a3b").trim(),
+        gemini_api_key: gemini_key,
+        gemini_model: env_or(dotenv, "GEMINI_MODEL", "gemini-flash-latest").trim(),
+        openai_api_key: openai_key,
+        openai_model: env_or(dotenv, "OPENAI_MODEL", "gpt-4o-mini").trim(),
+        ollama_host: ollama_host,
+        ollama_model: ollama_model,
+        firecrawl_api_key: firecrawl_key,
+        github_token: github_token,
+        user_agent: env_or(
+            dotenv,
+            "SCRAPER_USER_AGENT",
+            "GoblinScraperBot/0.1 (+https://github.com/example/goblin)",
+        ).trim(),
+        request_timeout: bounded_float(env_or(dotenv, "SCRAPER_TIMEOUT", "15"), 15.0, 1.0, 120.0),
+        max_chars: bounded_int(env_or(dotenv, "SCRAPER_MAX_CHARS", "12000"), 12000, 500, 100000),
+    }
+}
+
+pub fn Settings.with_provider(self: Settings, provider: str) -> Settings {
+    Settings { ..self, llm_provider: provider }
+}
+
+pub fn Settings.with_nvidia_model(self: Settings, model: str) -> Settings {
+    Settings { ..self, nvidia_model: model }
+}
+
+pub fn trim_trailing_slash(url: str) -> str {
+    let out = url
+    while out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    out
+}
+
+test "parse_dotenv_text strips comments and quotes" {
+    let text = "# comment\nNVIDIA_API_KEY=\"nvapi-abc\"\nOLLAMA_MODEL='llama3.2'\n\nEMPTY_KEY=\n"
+    let m = parse_dotenv_text(text)
+    assert (m.get("NVIDIA_API_KEY") ?? "") == "nvapi-abc"
+    assert (m.get("OLLAMA_MODEL") ?? "") == "llama3.2"
+    assert (m.get("EMPTY_KEY") ?? "missing") == ""
+    assert !m.contains("comment")
+}
+
+test "validate_api_base_url allows https and loopback http only" {
+    assert (validate_api_base_url("https://integrate.api.nvidia.com/v1", "NVIDIA_BASE_URL") ?? "") == "https://integrate.api.nvidia.com/v1"
+    assert (validate_api_base_url("http://127.0.0.1:11434", "OLLAMA_HOST") ?? "") == "http://127.0.0.1:11434"
+    assert (validate_api_base_url("http://localhost:11434", "OLLAMA_HOST") ?? "") == "http://localhost:11434"
+    let bad = try { validate_api_base_url("http://evil.example.com/v1", "NVIDIA_BASE_URL")? }
+    assert bad is .Err(_)
+}
+
+test "bounds clamping works" {
+    assert bounded_float("0.1", 15.0, 1.0, 120.0) == 1.0
+    assert bounded_float("999", 15.0, 1.0, 120.0) == 120.0
+    assert bounded_float("not-a-num", 15.0, 1.0, 120.0) == 15.0
+    assert bounded_int("50", 12000, 500, 100000) == 500
+    assert bounded_int("500000", 12000, 500, 100000) == 100000
+}
