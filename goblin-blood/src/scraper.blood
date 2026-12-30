@@ -5,102 +5,106 @@ pub const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024 // 2 MB cap per page
 pub const MAX_REDIRECTS: u64 = 5
 pub const MAX_LINKS: u64 = 100
 
-pub const IGNORED_TAGS: Vec<str> = ["script", "style", "noscript", "svg", "iframe", "template"]
-pub const BLOCK_TAGS: Vec<str> = [
-    "p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "br", "section", "article",
-]
-pub const ALLOWED_CONTENT_TYPES: Vec<str> = [
-    "text/html",
-    "application/xhtml+xml",
-    "text/plain",
-]
-
-@derive(Show, Eq)
+@derive(std.Show, std.Eq)
 pub struct ScraperError {
-    message: str,
+    pub message: str,
 }
 
-@derive(std.Json, Show, Eq)
+@derive(std.Json, std.Show, std.Eq)
 pub struct Heading {
-    level: str,
-    text: str,
+    pub level: str,
+    pub text: str,
 }
 
-@derive(std.Json, Show, Eq)
+@derive(std.Json, std.Show, std.Eq)
 pub struct Link {
-    text: str,
-    url: str,
+    pub text: str,
+    pub url: str,
 }
 
-@derive(std.Json, Show)
+@derive(std.Json, std.Show)
 pub struct ScrapedPage {
-    url: str,
-    status_code: u64,
-    title: str,
-    description: str,
-    headings: Vec<Heading>,
-    text: str,
-    links: Vec<Link>,
-    source: str = "http",
+    pub url: str,
+    pub status_code: u64,
+    pub title: str,
+    pub description: str,
+    pub headings: Vec<Heading>,
+    pub text: str,
+    pub links: Vec<Link>,
+    pub source: str = "http",
+}
+
+fn ignored_tags() -> Vec<str> {
+    ["script", "style", "noscript", "svg", "iframe", "template"]
+}
+
+fn block_tags() -> Vec<str> {
+    ["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "br", "section", "article"]
+}
+
+fn allowed_content_types() -> Vec<str> {
+    ["text/html", "application/xhtml+xml", "text/plain"]
 }
 
 // Parse an IPv4 dotted-quad into 4 octets, or None if not IPv4.
 fn parse_ipv4(ip_str: str) -> Option<Vec<u64>> {
     let parts = ip_str.split(".")
     if parts.len() != 4 {
-        return None
+        return .None
     }
     let out: Vec<u64> = []
     for p in parts {
-        let n = p.parse_u64() ?? return None
+        let n = try { std.num.parse_u64(p)? } catch { _ => return .None }
         if n > 255 {
-            return None
+            return .None
         }
         out.push(n)
     }
-    Some(out)
+    .Some(out)
 }
 
 // Return true for loopback, private, link-local, multicast, reserved, or unspecified IPs.
 pub fn is_disallowed_ip(ip_str: str) -> bool {
-    let cleaned = ip_str.trim().to_lowercase()
+    let cleaned = std.text.ascii_lower_str(ip_str.trim())
     // Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1)
     if cleaned.starts_with("::ffff:") {
-        let mapped = cleaned.slice(7, cleaned.len())
+        let mapped = goblin.config.str_slice(cleaned, 7, cleaned.len())
         if mapped.contains(".") {
             return is_disallowed_ip(mapped)
         }
     }
 
-    let v4 = parse_ipv4(cleaned)
-    if v4 is Some(oct) {
-        let a = oct[0]
-        let b = oct[1]
-        // 0.0.0.0/8 (unspecified), 10.0.0.0/8, 127.0.0.0/8 (loopback)
-        if a == 0 || a == 10 || a == 127 {
-            return true
-        }
-        // 169.254.0.0/16 (link-local & cloud metadata)
-        if a == 169 && b == 254 {
-            return true
-        }
-        // 172.16.0.0/12 (private)
-        if a == 172 && b >= 16 && b <= 31 {
-            return true
-        }
-        // 192.168.0.0/16 (private)
-        if a == 192 && b == 168 {
-            return true
-        }
-        // 100.64.0.0/10 (CGNAT / shared private)
-        if a == 100 && b >= 64 && b <= 127 {
-            return true
-        }
-        // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved)
-        if a >= 224 {
-            return true
-        }
-        return false
+    match parse_ipv4(cleaned) {
+        .Some(oct) => {
+            let a = oct[0]
+            let b = oct[1]
+            // 0.0.0.0/8 (unspecified), 10.0.0.0/8, 127.0.0.0/8 (loopback)
+            if a == 0 || a == 10 || a == 127 {
+                return true
+            }
+            // 169.254.0.0/16 (link-local & cloud metadata)
+            if a == 169 && b == 254 {
+                return true
+            }
+            // 172.16.0.0/12 (private)
+            if a == 172 && b >= 16 && b <= 31 {
+                return true
+            }
+            // 192.168.0.0/16 (private)
+            if a == 192 && b == 168 {
+                return true
+            }
+            // 100.64.0.0/10 (CGNAT / shared private)
+            if a == 100 && b >= 64 && b <= 127 {
+                return true
+            }
+            // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved)
+            if a >= 224 {
+                return true
+            }
+            return false
+        },
+        .None => {},
     }
 
     // IPv6 checks: unspecified, loopback, unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
@@ -120,24 +124,30 @@ pub fn is_disallowed_ip(ip_str: str) -> bool {
 }
 
 fn has_control_chars(s: str) -> bool {
-    s.contains("\r") || s.contains("\n") || s.contains("\t") || s.contains("\x00")
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 0u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            return true
+        }
+    }
+    false
 }
 
 // Validate URL scheme, structure, and (by default) block internal/private hosts (SSRF guard).
 pub fn validate_url(url: str, allow_private: bool = false) -> str
-    needs { http.DnsLookup }
+    needs { http.HostLookup }
     fails { ScraperError }
 {
     let cleaned = url.trim()
     if has_control_chars(cleaned) {
-        fail ScraperError { message: "URL contains illegal control characters: $url" }
+        fail ScraperError { message: "URL contains illegal control characters: ${url}" }
     }
     let parsed = goblin.config.parse_url(cleaned) catch {
         e => fail ScraperError { message: e.message }
     }
     if (parsed.scheme != "http" && parsed.scheme != "https") || parsed.netloc.len() == 0 || parsed.host.len() == 0 {
         fail ScraperError {
-            message: "Only valid http:// or https:// URLs are supported, got: $url"
+            message: "Only valid http:// or https:// URLs are supported, got: ${url}",
         }
     }
     if parsed.userinfo.len() > 0 {
@@ -148,25 +158,25 @@ pub fn validate_url(url: str, allow_private: bool = false) -> str
         let host = parsed.host
         if host == "localhost" || host == "localhost.localdomain" || host.ends_with(".local") {
             fail ScraperError {
-                message: "Blocked local/internal host (SSRF protection): $host"
+                message: "Blocked local/internal host (SSRF protection): ${host}",
             }
         }
         // Reject literal disallowed IPs directly before DNS resolution.
         if is_disallowed_ip(host) {
             fail ScraperError {
-                message: "Blocked private/internal IP $host (SSRF protection)."
+                message: "Blocked private/internal IP ${host} (SSRF protection).",
             }
         }
-        let resolved = http.DnsLookup.resolve(host) catch {
-            e => fail ScraperError { message: "Could not resolve hostname '$host': $e" }
+        let resolved = http.HostLookup.resolve(host) catch {
+            e => fail ScraperError { message: "Could not resolve hostname '${host}': ${e}" }
         }
         if resolved.len() == 0 {
-            fail ScraperError { message: "Hostname resolved to no IP addresses: $host" }
+            fail ScraperError { message: "Hostname resolved to no IP addresses: ${host}" }
         }
         for ip_str in resolved {
             if is_disallowed_ip(ip_str) {
                 fail ScraperError {
-                    message: "Blocked private/internal IP $ip_str for host '$host' (SSRF protection)."
+                    message: "Blocked private/internal IP ${ip_str} for host '${host}' (SSRF protection).",
                 }
             }
         }
@@ -176,30 +186,15 @@ pub fn validate_url(url: str, allow_private: bool = false) -> str
 
 // Resolve a possibly-relative href against base_url.
 pub fn resolve_url(base_url: str, href: str) -> str {
-    let trimmed = href.trim()
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return trimmed
+    let resolved = try { std.url.resolve(base_url, href.trim())? } catch {
+        _ => return href.trim()
     }
-    let base = goblin.config.parse_url(base_url) catch {
-        _ => return trimmed
-    }
-    if trimmed.starts_with("//") {
-        return "${base.scheme}:$trimmed"
-    }
-    if trimmed.starts_with("/") {
-        return "${base.scheme}://${base.netloc}$trimmed"
-    }
-    let path = base.path_and_query
-    let q = path.find("?") ?? path.len()
-    let clean_path = path.slice(0, q)
-    let slash = clean_path.rfind("/") ?? 0
-    let dir = clean_path.slice(0, slash + 1)
-    "${base.scheme}://${base.netloc}${dir}${trimmed}"
+    resolved.href()
 }
 
 pub fn clean_whitespace(text: str) -> str {
     let out: Vec<str> = []
-    for raw_line in text.split("\n") {
+    for raw_line in text.lines() {
         let collapsed = raw_line.replace("\t", " ")
         while collapsed.contains("  ") {
             collapsed = collapsed.replace("  ", " ")
@@ -214,26 +209,25 @@ pub fn clean_whitespace(text: str) -> str {
 
 // Check if a robots.txt body allows user_agent to fetch target_path.
 pub fn robots_allows_path(robots_txt: str, user_agent: str, target_path: str) -> bool {
-    let ua_lower = user_agent.to_lowercase()
+    let ua_lower = std.text.ascii_lower_str(user_agent)
     let active = false
     let matched_specific = false
     let disallowed: Vec<str> = []
     let allowed: Vec<str> = []
 
-    for raw_line in robots_txt.split("\n") {
-        let hash = raw_line.find("#")
-        let no_comment = match hash {
-            Some(i) => raw_line.slice(0, i),
-            None => raw_line,
-        }.trim()
+    for raw_line in robots_txt.lines() {
+        let no_comment = (try {
+            let i = raw_line.find("#")?
+            goblin.config.str_slice(raw_line, 0, i)
+        } catch { _ => raw_line.clone() }).trim()
         if !no_comment.contains(":") {
             continue
         }
-        let colon = no_comment.find(":") ?? continue
-        let key = no_comment.slice(0, colon).trim().to_lowercase()
-        let val = no_comment.slice(colon + 1, no_comment.len()).trim()
+        let colon = try { no_comment.find(":")? } catch { _ => continue }
+        let key = std.text.ascii_lower_str(goblin.config.str_slice(no_comment, 0, colon).trim())
+        let val = goblin.config.str_slice(no_comment, colon + 1, no_comment.len()).trim()
         if key == "user-agent" {
-            let agent = val.to_lowercase()
+            let agent = std.text.ascii_lower_str(val)
             if agent == ua_lower || (ua_lower.contains(agent) && agent != "*") {
                 active = true
                 matched_specific = true
@@ -249,13 +243,13 @@ pub fn robots_allows_path(robots_txt: str, user_agent: str, target_path: str) ->
         }
     }
 
-    let best_allow = 0
+    let best_allow: u64 = 0
     for rule in allowed {
         if target_path.starts_with(rule) && rule.len() > best_allow {
             best_allow = rule.len()
         }
     }
-    let best_disallow = 0
+    let best_disallow: u64 = 0
     for rule in disallowed {
         if target_path.starts_with(rule) && rule.len() > best_disallow {
             best_disallow = rule.len()
@@ -274,127 +268,120 @@ pub fn is_allowed_by_robots(
     timeout: f64 = 10.0,
     allow_private: bool = false,
 ) -> bool
-    needs { http.Client, http.DnsLookup }
+    needs { http.Client, http.HostLookup }
 {
-    let parsed = goblin.config.parse_url(url) catch {
-        _ => return true
-    }
+    let parsed = goblin.config.parse_url(url) catch { _ => return true }
     let robots_url = validate_url("${parsed.scheme}://${parsed.netloc}/robots.txt", allow_private) catch {
         _ => return true
     }
-    let headers: Map<str, str> = Map.empty()
-    headers.insert("User-Agent", user_agent)
-    let resp = http.Client.get(robots_url, headers, timeout) catch {
-        _ => return true
-    }
-    if resp.status >= 300 {
+    let req = http.ClientRequest.get(robots_url)
+        .with_header("User-Agent", user_agent) catch { _ => return true }
+    let req = (move req).with_timeout(goblin.config.timeout_secs(timeout))
+    let resp = http.Client.execute(req) catch { _ => return true }
+    if resp.status >= 300u16 {
         return true
     }
-    robots_allows_path(resp.body, user_agent, parsed.path_and_query)
+    let body = resp.text() catch { _ => return true }
+    robots_allows_path(body, user_agent, parsed.path_and_query)
 }
 
 fn strip_html_tags(raw: str) -> str {
-    let out = ""
+    let b = std.text.Builder.new()
     let in_tag = false
-    for ch in raw.chars() {
-        if ch == '<' {
+    for c in raw.chars() {
+        let cp: u32 = c
+        if cp == 60u32 { // '<'
             in_tag = true
-        } else if ch == '>' {
+        } else if cp == 62u32 { // '>'
             in_tag = false
-            out = out + " "
+            b.push_str(" ")
         } else if !in_tag {
-            out = out + ch.to_str()
+            b.push_char(c)
         }
     }
-    out
+    b.finish()
 }
 
 fn remove_tag_blocks(raw: str, tag: str) -> str {
-    let out = ""
-    let lower = raw.to_lowercase()
-    let open_pat = "<$tag"
-    let close_pat = "</$tag>"
+    let b = std.text.Builder.new()
+    let lower = std.text.ascii_lower_str(raw)
+    let open_pat = "<${tag}"
+    let close_pat = "</${tag}>"
     let cursor: u64 = 0
     while cursor < raw.len() {
-        let found = lower.slice(cursor, lower.len()).find(open_pat)
-        match found {
-            None => {
-                out = out + raw.slice(cursor, raw.len())
+        let start = try { lower.find_from(open_pat, cursor)? } catch {
+            _ => {
+                b.push_str(goblin.config.str_slice(raw, cursor, raw.len()))
                 break
-            },
-            Some(rel) => {
-                let start = cursor + rel
-                out = out + raw.slice(cursor, start)
-                let close = lower.slice(start, lower.len()).find(close_pat)
-                match close {
-                    Some(cl) => { cursor = start + cl + close_pat.len() },
-                    None => { break },
-                }
-            },
+            }
         }
+        b.push_str(goblin.config.str_slice(raw, cursor, start))
+        let close = try { lower.find_from(close_pat, start)? } catch { _ => break }
+        cursor = close + close_pat.len()
     }
-    out
+    b.finish()
 }
 
 fn extract_tag_text(raw: str, tag: str) -> str {
-    let lower = raw.to_lowercase()
-    let open = lower.find("<$tag") ?? return ""
-    let open_end = lower.slice(open, lower.len()).find(">") ?? return ""
-    let content_start = open + open_end + 1
-    let close = lower.slice(content_start, lower.len()).find("</$tag>") ?? return ""
-    clean_whitespace(strip_html_tags(raw.slice(content_start, content_start + close)))
+    let lower = std.text.ascii_lower_str(raw)
+    let open = try { lower.find("<${tag}")? } catch { _ => return "" }
+    let open_end = try { lower.find_from(">", open)? } catch { _ => return "" }
+    let content_start = open_end + 1
+    let close = try { lower.find_from("</${tag}>", content_start)? } catch { _ => return "" }
+    clean_whitespace(strip_html_tags(goblin.config.str_slice(raw, content_start, close)))
 }
 
 fn extract_attr(tag_src: str, attr_name: str) -> str {
-    let lower = tag_src.to_lowercase()
-    let needle = "$attr_name="
-    let idx = lower.find(needle) ?? return ""
-    let rest = tag_src.slice(idx + needle.len(), tag_src.len()).trim()
+    let lower = std.text.ascii_lower_str(tag_src)
+    let needle = "${attr_name}="
+    let idx = try { lower.find(needle)? } catch { _ => return "" }
+    let rest = goblin.config.str_slice(tag_src, idx + needle.len(), tag_src.len()).trim()
     if rest.starts_with("\"") || rest.starts_with("'") {
-        let quote = rest.slice(0, 1)
-        let inner = rest.slice(1, rest.len())
-        let end = inner.find(quote) ?? inner.len()
-        inner.slice(0, end).trim()
+        let quote = goblin.config.str_slice(rest, 0, 1)
+        let inner = goblin.config.str_slice(rest, 1, rest.len())
+        let end = try { inner.find(quote)? } catch { _ => inner.len() }
+        goblin.config.str_slice(inner, 0, end).trim()
     } else {
-        let sp = rest.find(" ") ?? rest.len()
-        let gt = rest.find(">") ?? rest.len()
-        let end = if gt < sp { gt } else { sp }
-        rest.slice(0, end).trim()
+        let sp = try { rest.find(" ")? } catch { _ => rest.len() }
+        let gt = try { rest.find(">")? } catch { _ => rest.len() }
+        let end = std.num.min(sp, gt)
+        goblin.config.str_slice(rest, 0, end).trim()
     }
 }
 
 fn extract_meta_description(raw: str) -> str {
-    let lower = raw.to_lowercase()
+    let lower = std.text.ascii_lower_str(raw)
     let cursor: u64 = 0
     while cursor < raw.len() {
-        let rel = lower.slice(cursor, lower.len()).find("<meta") ?? break
-        let start = cursor + rel
-        let end_rel = raw.slice(start, raw.len()).find(">") ?? break
-        let tag_src = raw.slice(start, start + end_rel + 1)
-        if extract_attr(tag_src, "name").to_lowercase() == "description" {
+        let start = try { lower.find_from("<meta", cursor)? } catch { _ => break }
+        let end = try { raw.find_from(">", start)? } catch { _ => break }
+        let tag_src = goblin.config.str_slice(raw, start, end + 1)
+        if std.text.ascii_lower_str(extract_attr(tag_src, "name")) == "description" {
             return clean_whitespace(extract_attr(tag_src, "content"))
         }
-        cursor = start + end_rel + 1
+        cursor = end + 1
     }
     ""
 }
 
 fn extract_headings(raw: str) -> Vec<Heading> {
     let out: Vec<Heading> = []
-    let lower = raw.to_lowercase()
-    for level in ["h1", "h2", "h3"] {
+    let lower = std.text.ascii_lower_str(raw)
+    let levels: Vec<str> = ["h1", "h2", "h3"]
+    for level in levels {
+        let open_pat = "<${level}"
+        let close_pat = "</${level}>"
         let cursor: u64 = 0
         while cursor < raw.len() {
-            let rel = lower.slice(cursor, lower.len()).find("<$level") ?? break
-            let start = cursor + rel
-            let open_end = raw.slice(start, raw.len()).find(">") ?? break
-            let content_start = start + open_end + 1
-            let close_rel = lower.slice(content_start, lower.len()).find("</$level>") ?? break
-            let text = clean_whitespace(strip_html_tags(raw.slice(content_start, content_start + close_rel)))
+            let start = try { lower.find_from(open_pat, cursor)? } catch { _ => break }
+            let open_end = try { raw.find_from(">", start)? } catch { _ => break }
+            let content_start = open_end + 1
+            let close = try { lower.find_from(close_pat, content_start)? } catch { _ => break }
+            let text = clean_whitespace(strip_html_tags(goblin.config.str_slice(raw, content_start, close)))
             if text.len() > 0 {
-                out.push(Heading { level: level, text: text })
+                out.push(Heading { level: level.clone(), text: text })
             }
-            cursor = content_start + close_rel + level.len() + 3
+            cursor = close + close_pat.len()
         }
     }
     out
@@ -402,24 +389,27 @@ fn extract_headings(raw: str) -> Vec<Heading> {
 
 fn extract_links(raw: str, base_url: str) -> Vec<Link> {
     let links: Vec<Link> = []
-    let seen: Set<str> = Set.empty()
-    let lower = raw.to_lowercase()
+    let seen: Set<str> = Set.new()
+    let lower = std.text.ascii_lower_str(raw)
     let cursor: u64 = 0
     while cursor < raw.len() && links.len() < MAX_LINKS {
-        let rel = lower.slice(cursor, lower.len()).find("<a ") ?? break
-        let start = cursor + rel
-        let open_end = raw.slice(start, raw.len()).find(">") ?? break
-        let tag_src = raw.slice(start, start + open_end + 1)
-        let content_start = start + open_end + 1
-        let close_rel = lower.slice(content_start, lower.len()).find("</a>") ?? 0
+        let start = try { lower.find_from("<a ", cursor)? } catch { _ => break }
+        let open_end = try { raw.find_from(">", start)? } catch { _ => break }
+        let tag_src = goblin.config.str_slice(raw, start, open_end + 1)
+        let content_start = open_end + 1
+        let close_opt: Option<u64> = try { .Some(lower.find_from("</a>", content_start)?) } catch { _ => .None }
         let href = extract_attr(tag_src, "href")
-        cursor = if close_rel > 0 { content_start + close_rel + 4 } else { content_start }
+        cursor = match close_opt {
+            .Some(c) => c + 4,
+            .None => content_start,
+        }
 
+        let href_lower = std.text.ascii_lower_str(href)
         if href.len() == 0
             || href.starts_with("#")
-            || href.to_lowercase().starts_with("mailto:")
-            || href.to_lowercase().starts_with("javascript:")
-            || href.to_lowercase().starts_with("tel:")
+            || href_lower.starts_with("mailto:")
+            || href_lower.starts_with("javascript:")
+            || href_lower.starts_with("tel:")
         {
             continue
         }
@@ -431,15 +421,14 @@ fn extract_links(raw: str, base_url: str) -> Vec<Link> {
         if seen.contains(abs_url) {
             continue
         }
-        seen.insert(abs_url)
-        let raw_label = if close_rel > 0 {
-            strip_html_tags(raw.slice(content_start, content_start + close_rel))
-        } else {
-            ""
+        seen.insert(abs_url.clone())
+        let raw_label = match close_opt {
+            .Some(c) => strip_html_tags(goblin.config.str_slice(raw, content_start, c)),
+            .None => "",
         }
         let label = clean_whitespace(raw_label)
         if label.len() > 120 {
-            label = label.slice(0, 120)
+            label = goblin.config.str_slice(label, 0, 120)
         }
         links.push(Link { text: label, url: abs_url })
     }
@@ -450,7 +439,7 @@ fn extract_links(raw: str, base_url: str) -> Vec<Link> {
 pub fn parse_html(raw_html: str, base_url: str, status_code: u64 = 200) -> ScrapedPage {
     if raw_html.trim().len() == 0 {
         return ScrapedPage {
-            url: base_url,
+            url: base_url.clone(),
             status_code: status_code,
             title: "",
             description: "",
@@ -467,13 +456,13 @@ pub fn parse_html(raw_html: str, base_url: str, status_code: u64 = 200) -> Scrap
     // Extract links before stripping ignored tags so navigation links remain discoverable.
     let links = extract_links(raw_html, base_url)
 
-    let stripped = raw_html
-    for tag in IGNORED_TAGS {
+    let stripped = raw_html.clone()
+    for tag in ignored_tags() {
         stripped = remove_tag_blocks(stripped, tag)
     }
-    for tag in BLOCK_TAGS {
-        stripped = stripped.replace("</$tag>", "\n")
-        stripped = stripped.replace("<$tag>", "\n")
+    for tag in block_tags() {
+        stripped = stripped.replace("</${tag}>", "\n")
+        stripped = stripped.replace("<${tag}>", "\n")
     }
     let body_text = extract_tag_text(stripped, "body")
     let text = if body_text.len() > 0 {
@@ -483,7 +472,7 @@ pub fn parse_html(raw_html: str, base_url: str, status_code: u64 = 200) -> Scrap
     }
 
     ScrapedPage {
-        url: base_url,
+        url: base_url.clone(),
         status_code: status_code,
         title: title,
         description: description,
@@ -495,11 +484,16 @@ pub fn parse_html(raw_html: str, base_url: str, status_code: u64 = 200) -> Scrap
 }
 
 fn is_allowed_content_type(content_type: str) -> bool {
-    let base = content_type.split(";")[0].trim().to_lowercase()
+    let parts = content_type.split(";")
+    let base = if parts.len() > 0 {
+        std.text.ascii_lower_str(parts[0].trim())
+    } else {
+        ""
+    }
     if base.len() == 0 {
         return true
     }
-    for allowed in ALLOWED_CONTENT_TYPES {
+    for allowed in allowed_content_types() {
         if base == allowed {
             return true
         }
@@ -515,7 +509,7 @@ pub fn fetch_page(
     respect_robots: bool = true,
     allow_private: bool = false,
 ) -> ScrapedPage
-    needs { http.Client, http.DnsLookup }
+    needs { http.Client, http.HostLookup }
     fails { ScraperError }
 {
     let current_url = validate_url(url, allow_private)?
@@ -526,48 +520,60 @@ pub fn fetch_page(
         allow_private,
     ) {
         fail ScraperError {
-            message: "Blocked by robots.txt for User-Agent '$user_agent': $current_url"
+            message: "Blocked by robots.txt for User-Agent '${user_agent}': ${current_url}",
         }
     }
-
-    let headers: Map<str, str> = Map.empty()
-    headers.insert("User-Agent", user_agent)
-    headers.insert("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-    headers.insert("Accept-Language", "en-US,en;q=0.9")
 
     let hops: u64 = 0
     while hops <= MAX_REDIRECTS {
-        let resp = http.Client.get_no_redirect(current_url, headers, timeout) catch {
-            e => fail ScraperError { message: "HTTP fetch failed for '$current_url': $e" }
+        let req = http.ClientRequest.get(current_url)
+            .with_header("User-Agent", user_agent) catch {
+                e => fail ScraperError { message: "Invalid User-Agent header: ${e}" }
+            }
+        let req = (move req).with_header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8") catch {
+            e => fail ScraperError { message: "Invalid Accept header: ${e}" }
         }
-        if resp.status >= 300 && resp.status < 400 {
-            let loc = resp.headers.get("location") ?? resp.headers.get("Location")
-            if loc is Some(next_raw) {
-                let next_url = resolve_url(current_url, next_raw)
-                current_url = validate_url(next_url, allow_private)?
-                hops = hops + 1
-                continue
+        let req = (move req).with_header("Accept-Language", "en-US,en;q=0.9") catch {
+            e => fail ScraperError { message: "Invalid Accept-Language header: ${e}" }
+        }
+        let req = (move req)
+            .with_timeout(goblin.config.timeout_secs(timeout))
+            .with_max_response_bytes(MAX_RESPONSE_BYTES)
+
+        let resp = http.Client.execute(req) catch {
+            e => fail ScraperError { message: "HTTP fetch failed for '${current_url}': ${e.describe()}" }
+        }
+        if resp.status >= 300u16 && resp.status < 400u16 {
+            match resp.header("location") {
+                .Some(next_raw) => {
+                    let next_url = resolve_url(current_url, next_raw)
+                    current_url = validate_url(next_url, allow_private)?
+                    hops = hops + 1
+                    continue
+                },
+                .None => {},
             }
         }
-        if resp.status >= 400 {
-            fail ScraperError { message: "HTTP ${resp.status} fetching '$current_url'" }
+        if resp.status >= 400u16 {
+            fail ScraperError { message: "HTTP ${resp.status} fetching '${current_url}'" }
         }
-        let ct = resp.headers.get("content-type") ?? resp.headers.get("Content-Type") ?? ""
+        let ct = resp.header("content-type") ?? ""
         if !is_allowed_content_type(ct) {
             fail ScraperError {
-                message: "Unsupported Content-Type '$ct' (expected HTML or text)."
+                message: "Unsupported Content-Type '${ct}' (expected HTML or text).",
             }
         }
-        let body = if resp.body.len() > MAX_RESPONSE_BYTES {
-            resp.body.slice(0, MAX_RESPONSE_BYTES)
+        let raw_bytes = resp.bytes()
+        let body = if raw_bytes.len() > MAX_RESPONSE_BYTES {
+            std.text.from_utf8_lossy(raw_bytes[0..MAX_RESPONSE_BYTES])
         } else {
-            resp.body
+            std.text.from_utf8_lossy(raw_bytes)
         }
-        return parse_html(body, current_url, resp.status)
+        return parse_html(body, current_url, resp.status.to_u64())
     }
 
     fail ScraperError {
-        message: "Too many redirects (>$MAX_REDIRECTS) fetching '$url'"
+        message: "Too many redirects (>${MAX_REDIRECTS}) fetching '${url}'",
     }
 }
 
@@ -583,51 +589,60 @@ pub fn fetch_js_page_firecrawl(
     api_key: str,
     timeout: f64 = 30.0,
 ) -> ScrapedPage
-    needs { http.Client, http.DnsLookup }
+    needs { http.Client, http.HostLookup }
     fails { ScraperError }
 {
     if api_key.len() == 0 {
         fail ScraperError {
-            message: "FIRECRAWL_API_KEY is not set. Add it to .env to scrape JS-rendered pages via Firecrawl."
+            message: "FIRECRAWL_API_KEY is not set. Add it to .env to scrape JS-rendered pages via Firecrawl.",
         }
     }
     // Never forward private/internal URLs to a remote scraping API.
     let safe_url = validate_url(url, false)?
-    let headers: Map<str, str> = Map.empty()
-    headers.insert("Authorization", "Bearer $api_key")
-    headers.insert("Content-Type", "application/json")
-    let payload = FirecrawlRequest { url: safe_url, formats: ["markdown", "links"] }
+    let payload = FirecrawlRequest { url: safe_url.clone(), formats: ["markdown", "links"] }
+    let req = http.ClientRequest.post("https://api.firecrawl.dev/v1/scrape")
+        .with_bearer(api_key) catch {
+            e => fail ScraperError { message: "Invalid FIRECRAWL_API_KEY header: ${e}" }
+        }
+    let req = (move req)
+        .with_json_body(std.json.encode(payload))
+        .with_timeout(goblin.config.timeout_secs(timeout))
 
-    let resp = http.Client.post(
-        "https://api.firecrawl.dev/v1/scrape",
-        headers,
-        std.Json.stringify(payload),
-        timeout,
-    ) catch {
-        e => fail ScraperError { message: "Firecrawl request failed: $e" }
+    let resp = http.Client.execute(req) catch {
+        e => fail ScraperError { message: "Firecrawl request failed: ${e.describe()}" }
     }
-    if resp.status >= 400 {
+    if resp.status >= 400u16 {
         fail ScraperError { message: "Firecrawl API returned HTTP ${resp.status}" }
     }
-    let root = std.Json.parse(resp.body) catch {
-        e => fail ScraperError { message: "Invalid JSON from Firecrawl: $e" }
+    let body = resp.text() catch {
+        e => fail ScraperError { message: "Invalid UTF-8 from Firecrawl: ${e.describe()}" }
     }
-    let data = root.get_object("data") ?? std.Json.Value.Null
-    let meta = data.get_object("metadata") ?? std.Json.Value.Null
+    let root = std.json.Value.parse(body) catch {
+        e => fail ScraperError { message: "Invalid JSON from Firecrawl: ${e}" }
+    }
+    let data = std.json.Value.Null
+    match root.get_view("data") {
+        .Some(d) => { data = d.to_owned() },
+        .None => {},
+    }
+    let meta = std.json.Value.Null
+    match data.get_view("metadata") {
+        .Some(m) => { meta = m.to_owned() },
+        .None => {},
+    }
     let links: Vec<Link> = []
-    for raw_link in data.get_array("links") ?? [] {
-        if links.len() >= MAX_LINKS { break }
-        if raw_link.as_str() is Some(u) {
-            links.push(Link { text: "", url: u })
-        }
+    for raw_link in goblin.llm.json_str_list(data, "links", MAX_LINKS) {
+        links.push(Link { text: "", url: raw_link.clone() })
     }
+    let src_url = goblin.llm.json_str(meta, "sourceURL")
+    let status = goblin.llm.json_u64(meta, "statusCode")
     ScrapedPage {
-        url: meta.get_str("sourceURL") ?? safe_url,
-        status_code: meta.get_u64("statusCode") ?? 200,
-        title: meta.get_str("title") ?? "",
-        description: meta.get_str("description") ?? "",
+        url: if src_url.len() > 0 { src_url } else { safe_url },
+        status_code: if status > 0 { status } else { 200 },
+        title: goblin.llm.json_str(meta, "title"),
+        description: goblin.llm.json_str(meta, "description"),
         headings: [],
-        text: data.get_str("markdown") ?? "",
+        text: goblin.llm.json_str(data, "markdown"),
         links: links,
         source: "firecrawl",
     }
@@ -646,8 +661,7 @@ test "is_disallowed_ip blocks internal and mapped IPv6 addresses" {
 }
 
 test "parse_html extracts title, description, headings, and links" {
-    let html = "<html><head><title>Goblin</title><meta name=\"description\" content=\"Finder\"></head>"
-        + "<body><h1>Hello</h1><script>alert(1)</script><p>World</p><a href=\"/about\">About</a></body></html>"
+    let html = "<html><head><title>Goblin</title><meta name=\"description\" content=\"Finder\"></head><body><h1>Hello</h1><script>alert(1)</script><p>World</p><a href=\"/about\">About</a></body></html>"
     let page = parse_html(html, "https://example.com/start", 200)
     assert page.title == "Goblin"
     assert page.description == "Finder"

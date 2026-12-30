@@ -14,19 +14,24 @@ pub const ANSI_BOLD: str = "\x1b[1m"
 pub const ANSI_DIM: str = "\x1b[2m"
 pub const ANSI_RESET: str = "\x1b[0m"
 
-pub const GOBLIN_BANNER: str =
-    " ██████╗  ██████╗ ██████╗ ██╗     ██╗███╗   ██╗\n"
-    + "██╔════╝ ██╔═══██╗██╔══██╗██║     ██║████╗  ██║\n"
-    + "██║  ███╗██║   ██║██████╔╝██║     ██║██╔██╗ ██║\n"
-    + "██║   ██║██║   ██║██╔══██╗██║     ██║██║╚██╗██║\n"
-    + "╚██████╔╝╚██████╔╝██████╔╝███████╗██║██║ ╚████║\n"
-    + " ╚═════╝  ╚═════╝ ╚═════╝ ╚══════╝╚═╝╚═╝  ╚═══╝"
+pub fn goblin_banner() -> str {
+    let lines: Vec<str> = [
+        " ██████╗  ██████╗ ██████╗ ██╗     ██╗███╗   ██╗",
+        "██╔════╝ ██╔═══██╗██╔══██╗██║     ██║████╗  ██║",
+        "██║  ███╗██║   ██║██████╔╝██║     ██║██╔██╗ ██║",
+        "██║   ██║██║   ██║██╔══██╗██║     ██║██║╚██╗██║",
+        "╚██████╔╝╚██████╔╝██████╔╝███████╗██║██║ ╚████║",
+        " ╚═════╝  ╚═════╝ ╚═════╝ ╚══════╝╚═╝╚═╝  ╚═══╝",
+    ]
+    std.text.join(lines, "\n")
+}
 
 pub fn render_goblin_banner(color: bool) -> str {
+    let b = goblin_banner()
     if color {
-        "${ANSI_DARK_GREEN}${GOBLIN_BANNER}${ANSI_RESET}"
+        "${ANSI_DARK_GREEN}${b}${ANSI_RESET}"
     } else {
-        GOBLIN_BANNER
+        b
     }
 }
 
@@ -39,27 +44,31 @@ pub fn colorize(text: str, ansi: str, color: bool) -> str {
 }
 
 pub fn render_box(title: str, body: str, border_ansi: str, color: bool) -> str {
-    let lines = body.split("\n")
-    let max_len = title.len()
+    let lines = body.lines()
+    let max_len: u64 = std.text.grapheme_width(title)
     for line in lines {
-        if line.len() > max_len {
-            max_len = line.len()
+        let w = std.text.grapheme_width(line)
+        if w > max_len {
+            max_len = w
         }
     }
-    let width = if max_len < 32 { 32 } else { max_len }
-    let border_line = "─".repeat(width + 2)
+    let width: u64 = if max_len < 32 { 32 } else { max_len }
+    let border_line = std.text.repeat("─", width + 2)
+    let title_w = std.text.grapheme_width(title)
     let top = if title.len() > 0 {
-        let pad = "─".repeat(if width > title.len() + 1 { width - title.len() - 1 } else { 0 })
+        let pad_n: u64 = if width > title_w + 1 { width - title_w - 1 } else { 0 }
+        let pad = std.text.repeat("─", pad_n)
         "┌─ ${title} ${pad}┐"
     } else {
         "┌${border_line}┐"
     }
     let out: Vec<str> = [colorize(top, border_ansi, color)]
+    let left = colorize("│", border_ansi, color)
+    let right = colorize("│", border_ansi, color)
     for line in lines {
-        let pad_count = if width > line.len() { width - line.len() } else { 0 }
-        let pad = " ".repeat(pad_count)
-        let left = colorize("│", border_ansi, color)
-        let right = colorize("│", border_ansi, color)
+        let w = std.text.grapheme_width(line)
+        let pad_count: u64 = if width > w { width - w } else { 0 }
+        let pad = std.text.repeat(" ", pad_count)
         out.push("${left} ${line}${pad} ${right}")
     }
     out.push(colorize("└${border_line}┘", border_ansi, color))

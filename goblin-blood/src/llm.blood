@@ -1,154 +1,212 @@
 // Minimal REST adapters for NVIDIA NIM, Gemini, OpenAI, and local Ollama (JSON responses).
 namespace goblin.llm
 
-@derive(Show, Eq)
+@derive(std.Show, std.Eq)
 pub struct LlmError {
-    message: str,
+    pub message: str,
 }
 
-@derive(std.Json, Show)
+@derive(std.Json, std.Show)
 pub struct ChatMessage {
-    role: str,
-    content: str,
+    pub role: str,
+    pub content: str,
 }
 
 @derive(std.Json)
 pub struct OpenAiChatRequest {
-    model: str,
-    temperature: f64,
-    max_tokens: u64,
-    messages: Vec<ChatMessage>,
+    pub model: str,
+    pub temperature: f64,
+    pub max_tokens: u64,
+    pub messages: Vec<ChatMessage>,
+}
+
+@derive(std.Json)
+pub struct JsonFormatSpec {
+    pub r#type: str,
 }
 
 @derive(std.Json)
 pub struct OpenAiJsonChatRequest {
-    model: str,
-    temperature: f64,
-    response_format: Map<str, str>,
-    messages: Vec<ChatMessage>,
+    pub model: str,
+    pub temperature: f64,
+    pub response_format: JsonFormatSpec,
+    pub messages: Vec<ChatMessage>,
 }
 
 @derive(std.Json)
 pub struct OllamaChatRequest {
-    model: str,
-    stream: bool,
-    format: str,
-    messages: Vec<ChatMessage>,
+    pub model: str,
+    pub stream: bool,
+    pub format: str,
+    pub messages: Vec<ChatMessage>,
 }
 
 @derive(std.Json)
 pub struct GeminiPart {
-    text: str,
+    pub text: str,
 }
 
 @derive(std.Json)
 pub struct GeminiContent {
-    role: str,
-    parts: Vec<GeminiPart>,
+    pub role: str,
+    pub parts: Vec<GeminiPart>,
 }
 
 @derive(std.Json)
 pub struct GeminiSystemInstruction {
-    parts: Vec<GeminiPart>,
+    pub parts: Vec<GeminiPart>,
 }
 
 @derive(std.Json)
 pub struct GeminiGenerationConfig {
-    temperature: f64,
-    responseMimeType: str,
+    pub temperature: f64,
+    pub responseMimeType: str,
 }
 
 @derive(std.Json)
 pub struct GeminiRequest {
-    system_instruction: GeminiSystemInstruction,
-    contents: Vec<GeminiContent>,
-    generationConfig: GeminiGenerationConfig,
+    pub system_instruction: GeminiSystemInstruction,
+    pub contents: Vec<GeminiContent>,
+    pub generationConfig: GeminiGenerationConfig,
+}
+
+// Helper accessors for std.json.Value.
+pub fn json_str(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(sub) => sub.as_str() ?? "",
+        .None => "",
+    }
+}
+
+pub fn json_u64(v: std.json.Value, key: str) -> u64 {
+    match v.get_view(key) {
+        .Some(sub) => sub.as_u64() ?? 0,
+        .None => 0,
+    }
+}
+
+pub fn json_str_list(v: std.json.Value, key: str, limit: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    match v.get_view(key) {
+        .Some(arr) => {
+            let n = std.num.min(arr.len(), limit)
+            for i in 0..n {
+                match arr.at_view(i) {
+                    .Some(elem) => {
+                        match elem.as_str() {
+                            .Some(s) => {
+                                let t = s.trim()
+                                if t.len() > 0 {
+                                    out.push(t)
+                                }
+                            },
+                            .None => {},
+                        }
+                    },
+                    .None => {},
+                }
+            }
+        },
+        .None => {},
+    }
+    out
 }
 
 // Strip all <think>...</think> blocks case-insensitively.
 pub fn strip_think_blocks(raw: str) -> str {
     let out = ""
-    let lower = raw.to_lowercase()
+    let lower = std.text.ascii_lower_str(raw)
     let cursor: u64 = 0
     while cursor < raw.len() {
-        let start_rel = lower.slice(cursor, lower.len()).find("<think>")
-        match start_rel {
-            None => {
-                out = out + raw.slice(cursor, raw.len())
+        let start = try { lower.find_from("<think>", cursor)? } catch {
+            _ => {
+                out.push(goblin.config.str_slice(raw, cursor, raw.len()))
                 break
-            },
-            Some(rel) => {
-                let start = cursor + rel
-                out = out + raw.slice(cursor, start)
-                let end_rel = lower.slice(start + 7, lower.len()).find("</think>")
-                match end_rel {
-                    Some(er) => { cursor = start + 7 + er + 8 },
-                    None => { break },
-                }
-            },
+            }
         }
+        out.push(goblin.config.str_slice(raw, cursor, start))
+        let end = try { lower.find_from("</think>", start + 7)? } catch {
+            _ => break
+        }
+        cursor = end + 8
     }
     out.trim()
 }
 
 // Extract the body of the first ```json { ... } ``` or ``` { ... } ``` fence.
 pub fn extract_fenced_json(text: str) -> str {
-    let start_idx = text.find("```")
-    match start_idx {
-        None => text,
-        Some(open) => {
-            let after_open = text.slice(open + 3, text.len())
-            let body_start = if after_open.to_lowercase().starts_with("json") {
-                4
-            } else {
-                0
-            }
-            let body = after_open.slice(body_start, after_open.len())
-            let close_idx = body.find("```")
-            match close_idx {
-                None => text,
-                Some(close) => {
-                    let candidate = body.slice(0, close).trim()
-                    if candidate.starts_with("{") && candidate.ends_with("}") {
-                        candidate
-                    } else {
-                        text
-                    }
-                },
-            }
-        },
+    let open = try { text.find("```")? } catch { _ => return text.clone() }
+    let after_open = goblin.config.str_slice(text, open + 3, text.len())
+    let body_start: u64 = if std.text.ascii_lower_str(after_open).starts_with("json") { 4 } else { 0 }
+    let body = goblin.config.str_slice(after_open, body_start, after_open.len())
+    let close = try { body.find("```")? } catch { _ => return text.clone() }
+    let candidate = goblin.config.str_slice(body, 0, close).trim()
+    if candidate.starts_with("{") && candidate.ends_with("}") {
+        candidate
+    } else {
+        text.clone()
     }
 }
 
 // Parse a JSON object from model output, tolerating <think> tags and code fences.
-pub fn extract_json_object(raw: str) -> std.Json.Value fails { LlmError } {
+pub fn extract_json_object(raw: str) -> std.json.Value fails { LlmError } {
     let cleaned = extract_fenced_json(strip_think_blocks(raw))
-    let parsed = try { std.Json.parse(cleaned)? } catch {
+    let parsed = try { std.json.Value.parse(cleaned)? } catch {
         _ => {
-            let start = cleaned.find("{") ?? fail LlmError {
-                message: "Model did not return valid JSON:\n$raw"
+            let start = try { cleaned.find("{")? } catch {
+                _ => fail LlmError { message: "Model did not return valid JSON:\n${raw}" }
             }
-            let end = cleaned.rfind("}") ?? fail LlmError {
-                message: "Model did not return valid JSON:\n$raw"
+            let end = try { cleaned.rfind("}")? } catch {
+                _ => fail LlmError { message: "Model did not return valid JSON:\n${raw}" }
             }
             if end <= start {
-                fail LlmError {
-                    message: "Model did not return valid JSON:\n$raw"
-                }
+                fail LlmError { message: "Model did not return valid JSON:\n${raw}" }
             }
-            let slice = cleaned.slice(start, end + 1)
-            std.Json.parse(slice) catch {
-                e => fail LlmError {
-                    message: "Failed to parse JSON object from model output: $e"
-                }
+            let slice = goblin.config.str_slice(cleaned, start, end + 1)
+            std.json.Value.parse(slice) catch {
+                e => fail LlmError { message: "Failed to parse JSON object from model output: ${e}" }
             }
         }
     }
-    match parsed {
-        std.Json.Value.Object(_) => parsed,
-        _ => fail LlmError {
-            message: "Expected a JSON object from model output."
-        },
+    if parsed.is_object() {
+        parsed
+    } else {
+        fail LlmError { message: "Expected a JSON object from model output." }
+    }
+}
+
+pub fn http_post_json(
+    url: str,
+    bearer_key: str,
+    extra_header_name: str,
+    extra_header_value: str,
+    body_json: str,
+    timeout_secs: f64,
+) -> str
+    needs { http.Client }
+    fails { LlmError }
+{
+    let req = http.ClientRequest.post(url)
+        .with_json_body(body_json)
+        .with_timeout(goblin.config.timeout_secs(timeout_secs))
+    if bearer_key.len() > 0 {
+        req = (move req).with_bearer(bearer_key) catch {
+            e => fail LlmError { message: "Invalid Authorization header: ${e}" }
+        }
+    }
+    if extra_header_name.len() > 0 {
+        req = (move req).with_header(extra_header_name, extra_header_value) catch {
+            e => fail LlmError { message: "Invalid header ${extra_header_name}: ${e}" }
+        }
+    }
+    let resp = http.Client.execute(req) catch {
+        e => fail LlmError { message: "LLM HTTP request failed: ${e.describe()}" }
+    }
+    if resp.status >= 400u16 {
+        fail LlmError { message: "LLM API returned HTTP ${resp.status}" }
+    }
+    resp.text() catch {
+        e => fail LlmError { message: "Failed to decode LLM response as UTF-8: ${e.describe()}" }
     }
 }
 
@@ -161,24 +219,44 @@ pub fn list_nvidia_models(settings: goblin.config.Settings, limit: u64 = 40) -> 
         fail LlmError { message: "NVIDIA_API_KEY is missing. Add it to .env first." }
     }
     let endpoint = "${goblin.config.trim_trailing_slash(settings.nvidia_base_url)}/models"
-    let headers: Map<str, str> = Map.empty()
-    headers.insert("Authorization", "Bearer ${settings.nvidia_api_key}")
-
-    let resp = http.Client.get(endpoint, headers, 30.0) catch {
-        e => fail LlmError { message: "NVIDIA /models request failed: $e" }
+    let req = http.ClientRequest.get(endpoint)
+        .with_bearer(settings.nvidia_api_key) catch {
+            e => fail LlmError { message: "Invalid NVIDIA_API_KEY header: ${e}" }
+        }
+    let req = (move req).with_timeout(goblin.config.timeout_secs(30.0))
+    let resp = http.Client.execute(req) catch {
+        e => fail LlmError { message: "NVIDIA /models request failed: ${e.describe()}" }
     }
-    if resp.status >= 400 {
+    if resp.status >= 400u16 {
         fail LlmError { message: "NVIDIA /models returned HTTP ${resp.status}" }
     }
-    let data = std.Json.parse(resp.body) catch {
-        e => fail LlmError { message: "Invalid JSON from NVIDIA /models: $e" }
+    let body = resp.text() catch {
+        e => fail LlmError { message: "Invalid UTF-8 from NVIDIA /models: ${e.describe()}" }
+    }
+    let data = std.json.Value.parse(body) catch {
+        e => fail LlmError { message: "Invalid JSON from NVIDIA /models: ${e}" }
     }
     let ids: Vec<str> = []
-    for item in data.get_array("data") ?? [] {
-        let id = item.get_str("id")
-        if id is Some(s) {
-            ids.push(s)
-        }
+    match data.get_view("data") {
+        .Some(arr) => {
+            for i in 0..arr.len() {
+                match arr.at_view(i) {
+                    .Some(item) => {
+                        match item.get_view("id") {
+                            .Some(id_v) => {
+                                match id_v.as_str() {
+                                    .Some(s) => ids.push(s),
+                                    .None => {},
+                                }
+                            },
+                            .None => {},
+                        }
+                    },
+                    .None => {},
+                }
+            }
+        },
+        .None => {},
     }
     ids.sort()
     if ids.len() > limit {
@@ -188,12 +266,42 @@ pub fn list_nvidia_models(settings: goblin.config.Settings, limit: u64 = 40) -> 
     }
 }
 
+fn extract_openai_content(body: str) -> (str, str) fails { LlmError } {
+    let data = std.json.Value.parse(body) catch {
+        e => fail LlmError { message: "Invalid JSON from API: ${e}" }
+    }
+    match data.get_view("choices") {
+        .Some(choices) => {
+            match choices.at_view(0) {
+                .Some(c0) => {
+                    let finish = match c0.get_view("finish_reason") {
+                        .Some(fr) => fr.as_str() ?? "unknown",
+                        .None => "unknown",
+                    }
+                    let text = match c0.get_view("message") {
+                        .Some(msg) => {
+                            match msg.get_view("content") {
+                                .Some(cv) => cv.as_str() ?? "",
+                                .None => "",
+                            }
+                        },
+                        .None => "",
+                    }
+                    (text, finish)
+                },
+                .None => ("", "unknown"),
+            }
+        },
+        .None => ("", "unknown"),
+    }
+}
+
 // Send a system + user prompt to the configured LLM and return a parsed JSON object.
 pub fn call_llm_json(
     settings: goblin.config.Settings,
     system_prompt: str,
     user_prompt: str,
-) -> std.Json.Value
+) -> std.json.Value
     needs { http.Client }
     fails { LlmError }
 {
@@ -202,66 +310,51 @@ pub fn call_llm_json(
     if provider == "nvidia" {
         if settings.nvidia_api_key.len() == 0 {
             fail LlmError {
-                message: "NVIDIA_API_KEY is missing. Add it to .env or pass --provider none."
+                message: "NVIDIA_API_KEY is missing. Add it to .env or pass --provider none.",
             }
         }
         let endpoint = "${goblin.config.trim_trailing_slash(settings.nvidia_base_url)}/chat/completions"
         // Omit response_format because some NIM models reject json_object mode;
         // extract_json_object strips <think> blocks and markdown fences safely.
         let payload = OpenAiChatRequest {
-            model: settings.nvidia_model,
+            model: settings.nvidia_model.clone(),
             temperature: 0.1,
             max_tokens: 4096,
             messages: [
-                ChatMessage { role: "system", content: system_prompt },
-                ChatMessage { role: "user", content: user_prompt },
+                ChatMessage { role: "system", content: system_prompt.clone() },
+                ChatMessage { role: "user", content: user_prompt.clone() },
             ],
         }
-        let headers: Map<str, str> = Map.empty()
-        headers.insert("Authorization", "Bearer ${settings.nvidia_api_key}")
-        headers.insert("Content-Type", "application/json")
-
-        let resp = http.Client.post(endpoint, headers, std.Json.stringify(payload), 120.0) catch {
-            e => fail LlmError { message: "NVIDIA request failed: $e" }
-        }
-        if resp.status >= 400 {
-            fail LlmError { message: "NVIDIA API returned HTTP ${resp.status}" }
-        }
-        let data = std.Json.parse(resp.body) catch {
-            e => fail LlmError { message: "Invalid JSON from NVIDIA API: $e" }
-        }
-        let choices = data.get_array("choices") ?? []
-        let text = if choices.len() > 0 {
-            choices[0].get_path_str(["message", "content"]) ?? ""
-        } else {
-            ""
-        }
+        let body = http_post_json(
+            endpoint,
+            settings.nvidia_api_key,
+            "",
+            "",
+            std.json.encode(payload),
+            180.0,
+        )?
+        let (text, reason) = extract_openai_content(body)?
         if text.trim().len() == 0 {
-            let reason = if choices.len() > 0 {
-                choices[0].get_str("finish_reason") ?? "unknown"
-            } else {
-                "unknown"
-            }
             fail LlmError {
-                message: "NVIDIA model '${settings.nvidia_model}' returned empty content (finish_reason=$reason). Try /model <id>."
+                message: "NVIDIA model '${settings.nvidia_model}' returned empty content (finish_reason=${reason}). Try /model <id>.",
             }
         }
-        extract_json_object(text)
+        extract_json_object(text)?
     } else if provider == "gemini" {
         if settings.gemini_api_key.len() == 0 {
             fail LlmError {
-                message: "GEMINI_API_KEY is missing. Add it to .env or pass --provider none."
+                message: "GEMINI_API_KEY is missing. Add it to .env or pass --provider none.",
             }
         }
         let url = "https://generativelanguage.googleapis.com/v1beta/models/${settings.gemini_model}:generateContent"
         let payload = GeminiRequest {
             system_instruction: GeminiSystemInstruction {
-                parts: [GeminiPart { text: system_prompt }],
+                parts: [GeminiPart { text: system_prompt.clone() }],
             },
             contents: [
                 GeminiContent {
                     role: "user",
-                    parts: [GeminiPart { text: user_prompt }],
+                    parts: [GeminiPart { text: user_prompt.clone() }],
                 },
             ],
             generationConfig: GeminiGenerationConfig {
@@ -269,98 +362,96 @@ pub fn call_llm_json(
                 responseMimeType: "application/json",
             },
         }
-        let headers: Map<str, str> = Map.empty()
         // Always send API key via header, never query string.
-        headers.insert("x-goog-api-key", settings.gemini_api_key)
-        headers.insert("Content-Type", "application/json")
-
-        let resp = http.Client.post(url, headers, std.Json.stringify(payload), 60.0) catch {
-            e => fail LlmError { message: "Gemini request failed: $e" }
+        let body = http_post_json(
+            url,
+            "",
+            "x-goog-api-key",
+            settings.gemini_api_key,
+            std.json.encode(payload),
+            60.0,
+        )?
+        let data = std.json.Value.parse(body) catch {
+            e => fail LlmError { message: "Invalid JSON from Gemini API: ${e}" }
         }
-        if resp.status >= 400 {
-            fail LlmError { message: "Gemini API returned HTTP ${resp.status}" }
+        let text = match data.get_view("candidates") {
+            .Some(cands) => match cands.at_view(0) {
+                .Some(c0) => match c0.get_view("content") {
+                    .Some(cnt) => match cnt.get_view("parts") {
+                        .Some(parts) => match parts.at_view(0) {
+                            .Some(p0) => match p0.get_view("text") {
+                                .Some(tv) => tv.as_str() ?? "",
+                                .None => "",
+                            },
+                            .None => "",
+                        },
+                        .None => "",
+                    },
+                    .None => "",
+                },
+                .None => "",
+            },
+            .None => "",
         }
-        let data = std.Json.parse(resp.body) catch {
-            e => fail LlmError { message: "Invalid JSON from Gemini API: $e" }
-        }
-        let candidates = data.get_array("candidates") ?? []
-        let text = if candidates.len() > 0 {
-            let parts = candidates[0].get_path_array(["content", "parts"]) ?? []
-            if parts.len() > 0 { parts[0].get_str("text") ?? "" } else { "" }
-        } else {
-            ""
-        }
-        extract_json_object(text)
+        extract_json_object(text)?
     } else if provider == "openai" {
         if settings.openai_api_key.len() == 0 {
             fail LlmError {
-                message: "OPENAI_API_KEY is missing. Add it to .env or pass --provider none."
+                message: "OPENAI_API_KEY is missing. Add it to .env or pass --provider none.",
             }
         }
-        let fmt: Map<str, str> = Map.empty()
-        fmt.insert("type", "json_object")
         let payload = OpenAiJsonChatRequest {
-            model: settings.openai_model,
+            model: settings.openai_model.clone(),
             temperature: 0.1,
-            response_format: fmt,
+            response_format: JsonFormatSpec { r#type: "json_object" },
             messages: [
-                ChatMessage { role: "system", content: system_prompt },
-                ChatMessage { role: "user", content: user_prompt },
+                ChatMessage { role: "system", content: system_prompt.clone() },
+                ChatMessage { role: "user", content: user_prompt.clone() },
             ],
         }
-        let headers: Map<str, str> = Map.empty()
-        headers.insert("Authorization", "Bearer ${settings.openai_api_key}")
-        headers.insert("Content-Type", "application/json")
-
-        let resp = http.Client.post(
+        let body = http_post_json(
             "https://api.openai.com/v1/chat/completions",
-            headers,
-            std.Json.stringify(payload),
+            settings.openai_api_key,
+            "",
+            "",
+            std.json.encode(payload),
             60.0,
-        ) catch {
-            e => fail LlmError { message: "OpenAI request failed: $e" }
-        }
-        if resp.status >= 400 {
-            fail LlmError { message: "OpenAI API returned HTTP ${resp.status}" }
-        }
-        let data = std.Json.parse(resp.body) catch {
-            e => fail LlmError { message: "Invalid JSON from OpenAI API: $e" }
-        }
-        let choices = data.get_array("choices") ?? []
-        let text = if choices.len() > 0 {
-            choices[0].get_path_str(["message", "content"]) ?? ""
-        } else {
-            ""
-        }
-        extract_json_object(text)
+        )?
+        let (text, _) = extract_openai_content(body)?
+        extract_json_object(text)?
     } else if provider == "ollama" {
         let payload = OllamaChatRequest {
-            model: settings.ollama_model,
+            model: settings.ollama_model.clone(),
             stream: false,
             format: "json",
             messages: [
-                ChatMessage { role: "system", content: system_prompt },
-                ChatMessage { role: "user", content: user_prompt },
+                ChatMessage { role: "system", content: system_prompt.clone() },
+                ChatMessage { role: "user", content: user_prompt.clone() },
             ],
         }
         let endpoint = "${goblin.config.trim_trailing_slash(settings.ollama_host)}/api/chat"
-        let headers: Map<str, str> = Map.empty()
-        headers.insert("Content-Type", "application/json")
-
-        let resp = http.Client.post(endpoint, headers, std.Json.stringify(payload), 120.0) catch {
-            e => fail LlmError { message: "Ollama request failed: $e" }
+        let body = http_post_json(
+            endpoint,
+            "",
+            "",
+            "",
+            std.json.encode(payload),
+            120.0,
+        )?
+        let data = std.json.Value.parse(body) catch {
+            e => fail LlmError { message: "Invalid JSON from Ollama API: ${e}" }
         }
-        if resp.status >= 400 {
-            fail LlmError { message: "Ollama API returned HTTP ${resp.status}" }
+        let text = match data.get_view("message") {
+            .Some(msg) => match msg.get_view("content") {
+                .Some(cv) => cv.as_str() ?? "",
+                .None => "",
+            },
+            .None => "",
         }
-        let data = std.Json.parse(resp.body) catch {
-            e => fail LlmError { message: "Invalid JSON from Ollama API: $e" }
-        }
-        let text = data.get_path_str(["message", "content"]) ?? ""
-        extract_json_object(text)
+        extract_json_object(text)?
     } else {
         fail LlmError {
-            message: "Unsupported LLM provider: '$provider' (choose: nvidia, gemini, openai, ollama, none)"
+            message: "Unsupported LLM provider: '${provider}' (choose: nvidia, gemini, openai, ollama, none)",
         }
     }
 }
@@ -374,6 +465,6 @@ test "strip_think_blocks removes reasoning tags" {
 
 test "extract_json_object handles raw and fenced JSON" {
     let raw = "<THINK>hmm</THINK>\nHere you go:\n{\"summary\": \"hi\"}\n"
-    let obj = extract_json_object(raw) ?? std.Json.Value.Null
-    assert (obj.get_str("summary") ?? "") == "hi"
+    let obj = extract_json_object(raw) ?? std.json.Value.Null
+    assert json_str(obj, "summary") == "hi"
 }

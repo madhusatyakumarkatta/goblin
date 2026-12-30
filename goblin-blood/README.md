@@ -37,9 +37,9 @@ The original Python files in the repository root are untouched; this port lives 
 
 ## Building & Running
 
-> **Pre-alpha & Windows note:** Blood is in early pre-alpha, and native Windows support is experimental. On Windows, the Blood maintainers recommend installing and running Blood inside **WSL (Ubuntu)** with `clang` and `lld`.
+> Verified on **Blood `0.0.28`** inside WSL Ubuntu (`blood check`: `ok: check`, `blood test`: `16 passed, 0 failed`, `blood run -- --help`: exits 0).
 >
-> Because no `blood` compiler was installed in this environment, this port has **not** been compiled or executed with `blood check` / `blood test` yet.
+> **Pre-alpha & TLS note:** Blood is in early pre-alpha, and `src/main.blood` wires Blood's pure-Blood `tls.Unaudited` layer (no production TLS audit yet).
 
 ```bash
 # Install Blood (Linux / macOS / WSL Ubuntu)
@@ -58,13 +58,7 @@ blood run -- --idea "i wanna build a project on isolation forest" --lang python 
 blood run -- --url https://example.com --goal "Extract the main heading and links"
 ```
 
-### Stdlib / Package Signatures to Verify Locally
+### Notes
 
-Because Blood's pre-alpha standard library evolves rapidly, use `blood guide` and `blood show <symbol>` if `blood check` flags any API name differences:
-
-- `package.blood` manifest syntax (`deps` / `caps` / `entry`)
-- `http.Client.get`, `http.Client.get_no_redirect`, `http.Client.post`, `http.url_encode`, `http.DnsLookup.resolve`, `http.ClientFetchConfig`
-- `std.Json.parse`, `std.Json.decode<T>`, `std.Json.stringify`, `std.Json.stringify_pretty`, and `std.Json.Value` helper methods (`get_str`, `get_u64`, `get_array`, `get_object`, `get_path_str`, `get_path_array`)
-- `std.sys.Fs` (`read_to_string`, `write_string`, `create_dir_all`), `std.sys.Env.get`, `std.sys.Args.get_all`, `std.io.StdinLineReader`
-- Note on `--allow-private`: `main.blood` passes `allow_private_ips: false` to `http.ClientFetchConfig`. If you pass `--allow-private` for authorized local testing, construct `http.ClientFetchConfig` with `allow_private_ips: true` in that branch (or enable it only when running against local Ollama).
-- Note on Blood's pre-alpha warning: per `blood-lang.org` / `anomalyco/blood`, Blood's TLS/crypto modules are not yet production-audited.
+- `package.blood` uses Blood `0.0.28`'s manifest syntax (`Package { ... }`, `Dep`, `Grant`) and is pinned by `package.lock` (5 verified dependencies: `http`, `tls`, `tls.io`, `schedule`, and transitive deps).
+- `--allow-private`: `main.blood` passes `allow_private_ips: false` to `http.ClientFetchConfig` by default. If you need private/localhost URLs for authorized local testing (or local Ollama), flip `allow_private_ips: true` in `main.blood` (note: `scraper.validate_url` still blocks private IPs unless `--allow-private` is passed).

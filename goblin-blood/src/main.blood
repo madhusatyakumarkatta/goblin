@@ -24,11 +24,11 @@ fn print_cli_usage() needs { std.sys.Stdio } {
         "  --allow-private      Allow localhost/private IPs (disabled by default)",
         "  -h, --help           Show this help message",
     ], "\n")
-    let _ = std.sys.Stdio.write_out("$usage\n") catch { _ => () }
+    goblin.repl.println_out(usage)
 }
 
 fn run_with_args(args: Vec<str>)
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, http.Client, http.DnsLookup }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, http.Client, http.HostLookup }
 {
     if args.len() == 0 {
         goblin.repl.run_repl()
@@ -37,7 +37,7 @@ fn run_with_args(args: Vec<str>)
 
     let opts = goblin.agent.parse_cli_args(args) catch {
         e => {
-            let _ = std.sys.Stdio.eprintln("Error: ${e.message}") catch { _ => () }
+            std.sys.Stdio.eprintln("Error: ${e.message}")
             return
         }
     }
@@ -52,7 +52,7 @@ fn run_with_args(args: Vec<str>)
 
     let settings = goblin.config.get_settings(opts.provider) catch {
         e => {
-            let _ = std.sys.Stdio.eprintln("Config error: ${e.message}") catch { _ => () }
+            std.sys.Stdio.eprintln("Config error: ${e.message}")
             return
         }
     }
@@ -65,14 +65,12 @@ fn run_with_args(args: Vec<str>)
             opts.min_stars,
             6,
             6,
-            { msg =>
-                let _ = std.sys.Stdio.write_out("$msg\n") catch { _ => () }
-            },
         )
-        if opts.output_path.to_lowercase().ends_with(".md") {
+        if std.text.ascii_lower_str(opts.output_path).ends_with(".md") {
             goblin.github_finder.format_report_markdown(result)
         } else {
-            std.Json.stringify_pretty(result)
+            let raw = std.json.encode(result)
+            std.json.format_pretty(raw) catch { _ => raw }
         }
     } else {
         let result = goblin.agent.run_agent(
@@ -83,33 +81,30 @@ fn run_with_args(args: Vec<str>)
             !opts.ignore_robots,
             opts.allow_private,
             opts.same_domain,
-            { step, total, action, reason =>
-                let suffix = if reason.len() > 0 { " ($reason)" } else { "" }
-                let _ = std.sys.Stdio.write_out("[step $step/$total] action=$action$suffix\n") catch { _ => () }
-            },
         ) catch {
             e => {
-                let _ = std.sys.Stdio.eprintln("Error: ${e.message}") catch { _ => () }
+                std.sys.Stdio.eprintln("Error: ${e.message}")
                 return
             }
         }
-        std.Json.stringify_pretty(result)
+        let raw = std.json.encode(result)
+        std.json.format_pretty(raw) catch { _ => raw }
     }
 
     if opts.output_path.len() > 0 {
         if goblin.github_finder.is_protected_path(opts.output_path) {
-            let _ = std.sys.Stdio.eprintln("Refusing to overwrite protected path (.env / .git).") catch { _ => () }
+            std.sys.Stdio.eprintln("Refusing to overwrite protected path (.env / .git).")
             return
         }
-        std.sys.Fs.write_string(opts.output_path, formatted) catch {
+        std.sys.write_text(opts.output_path, formatted) catch {
             e => {
-                let _ = std.sys.Stdio.eprintln("Failed to write '${opts.output_path}': $e") catch { _ => () }
+                std.sys.Stdio.eprintln("Failed to write '${opts.output_path}': ${e}")
                 return
             }
         }
-        let _ = std.sys.Stdio.write_out("Saved result to ${opts.output_path}\n") catch { _ => () }
+        goblin.repl.println_out("Saved result to ${opts.output_path}")
     } else {
-        let _ = std.sys.Stdio.write_out("$formatted\n") catch { _ => () }
+        goblin.repl.println_out(formatted)
     }
 }
 
@@ -121,10 +116,9 @@ pub fn main() {
         allow_http: true,
         allow_private_ips: false,
     }
-    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(fetch_cfg) } {
-        let args = std.sys.Args.get_all()
-        // Drop executable name (argv[0]) if present.
-        let cli_args = if args.len() > 1 { args.slice(1, args.len()) } else { [] }
-        run_with_args(cli_args)
+    // Note: Blood 0.0.28 provides `tls.Unaudited` as its pure-Blood TLS 1.3 layer (unaudited; pre-alpha).
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, http.ClientFetch(fetch_cfg) } {
+        let args = std.os.args()
+        run_with_args(args)
     }
 }
