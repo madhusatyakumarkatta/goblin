@@ -4,12 +4,68 @@ An AI-powered **GitHub Project, Plugin & Skill Finder** (plus a basic URL scrape
 
 Give it a project idea — like `"i wanna build a project on isolation forest"` — and it searches the official GitHub REST API, inspects top READMEs and repo files (detecting `SKILL.md`, plugins, MCP configs, notebooks, and examples), and uses your configured LLM (NVIDIA NIM by default) to return curated **Projects**, **Libraries & Plugins**, **Skills & Agent Tools**, **Skills to Learn**, and a **Starter Stack**.
 
-## Quick Start
+## Installation
+
+### Prerequisites
+- **Python 3.10+**
+- **Git**
+- *(Optional)* A free **NVIDIA NIM** API key from https://build.nvidia.com/ for smart ranking, summaries, and `/prompt` generation (search still works without a key)
+
+### 1. Clone the repository
+
+```powershell
+git clone https://github.com/madhusatyakumarkatta/goblin.git
+cd goblin
+```
+
+### 2. Create and activate a virtual environment
+
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+### 3. Install dependencies
 
 ```powershell
 pip install -r requirements.txt
+```
+
+### 4. Configure environment variables
+
+**Windows (PowerShell):**
+```powershell
+Copy-Item .env.example .env
+```
+
+**macOS / Linux:**
+```bash
+cp .env.example .env
+```
+
+Open `.env` and add your free API key (optional — leave blank for basic no-LLM search):
+
+```env
+NVIDIA_API_KEY=nvapi-your-key-here
+NVIDIA_MODEL=qwen/qwen4-35b-a3b
+```
+
+*(Optional: add `GITHUB_TOKEN` to raise GitHub's rate limit from 60 to 5,000 req/hr.)*
+
+### 5. Run Goblin
+
+```powershell
 python goblin.py
 ```
+
+## Quick Start
 
 Inside the interactive terminal:
 - Type **any project idea** directly (e.g. `i wanna build a project on isolation forest`) or `/find <idea>`
@@ -53,7 +109,7 @@ Pass `--ignore-robots` / `--allow-private` only for authorized local testing.
 
 ## Security Safeguards
 
-- **Secrets hygiene:** `.env`, `.env.*` (except `.env.example`), `*.key`, `*.pem`, logs, and `output*.json` are git-ignored. API keys are always sent via HTTP headers, never URL query strings.
+- **Secrets hygiene:** `.env`, `.env.*` (except `.env.example`), `*.key`, `*.pem`, logs, `prompts/`, and `output*.json` are git-ignored. API keys are always sent via HTTP headers, never URL query strings.
 - **GitHub API safety:** Hardcoded `https://api.github.com` base URL, strict `owner/repo` regex validation, rate-limit handling, and post-validation ensuring LLM output only references repos actually returned by GitHub.
 - **SSRF protection:** `scraper.py` blocks `localhost`, private/internal/link-local/metadata IPs, embedded URL credentials, and unsafe redirect hops (max 5). Pass `--allow-private` only for authorized local testing.
 - **Prompt-injection & scope limits:** Both scraped pages and GitHub READMEs/descriptions are explicitly treated as untrusted data; `--max-steps` is capped at `20`; `--same-domain` restricts URL crawling to the starting host.
