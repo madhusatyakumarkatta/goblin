@@ -1,6 +1,6 @@
 # goblin
 <img width="581" height="192" alt="image" src="https://github.com/user-attachments/assets/2312e915-3618-433c-86a1-364fef45576e" />
-<img width="1457" height="755" alt="image" src="https://github.com/user-attachments/assets/b503dc8b-c576-496b-970f-29ef657d61f8" />
+
 
 
 An AI-powered **GitHub Project, Plugin & Skill Finder** (plus a basic URL scraper) in Python.
@@ -117,7 +117,7 @@ Pass `--ignore-robots` / `--allow-private` only for authorized local testing.
 - **SSRF protection:** `scraper.py` blocks `localhost`, private/internal/link-local/metadata IPs, embedded URL credentials, and unsafe redirect hops (max 5). Pass `--allow-private` only for authorized local testing.
 - **Prompt-injection & scope limits:** Both scraped pages and GitHub READMEs/descriptions are explicitly treated as untrusted data; `--max-steps` is capped at `20`; `--same-domain` restricts URL crawling to the starting host.
 - **Safe transport & export:** Non-localhost API base URLs require `https://`, and `/save` refuses to overwrite `.env*` or `.git` paths (allowing only `.json`, `.txt`, or `.md`).
-
+<img width="1457" height="755" alt="image" src="https://github.com/user-attachments/assets/b503dc8b-c576-496b-970f-29ef657d61f8" />
 ## Author
 
 Madhu Satyakumar
