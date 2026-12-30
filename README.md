@@ -1,4 +1,5 @@
 # goblin
+<img width="581" height="192" alt="image" src="https://github.com/user-attachments/assets/2312e915-3618-433c-86a1-364fef45576e" />
 
 An AI-powered **GitHub Project, Plugin & Skill Finder** (plus a basic URL scraper) in Python.
 
